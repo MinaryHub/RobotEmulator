@@ -13,7 +13,7 @@ export const EN = {
     '프로젝트 저장/불러오기': 'Save / load project',
     'Claude 채팅: 로봇 프로그램 생성·수정·검증': 'Claude chat: create, edit and check robot programs',
     '새 버전이 있습니다 — 눌러서 업데이트': 'A new version is available — click to update',
-    '정보 · 업데이트 · 문의하기 · 후원하기': 'About · Update · Contact · Sponsor', '정보': 'About',
+    '정보 · 업데이트 · 문의하기': 'About · Update · Contact', '정보': 'About',
     '비상정지 (정지 범주 0: 즉시 정지 + 서보 OFF). 누르면 잠김 — 다시 눌러 해제 후 알람 리셋': 'Emergency stop (stop category 0: immediate stop + servo OFF). Latches when pressed — press again to release, then reset alarms',
     '외부 비상정지 입력 (시스템 I/O)': 'External E-stop input (System I/O)',
     '제어권 가져오기': 'Take Control',
