@@ -7,6 +7,19 @@
 
 릴리스 절차는 [README의 버전 관리](README.ko.md#버전-관리와-업데이트) 절을 보십시오.
 
+## [1.5.2] - 2026-12-21
+
+### 추가
+- **MCP Resources 지원.** `resources/list`, `resources/templates/list`, `resources/read`를 추가했습니다 (`robot://context`, `robot://io`, `robot://variables`, `robot://programs`, `robot://logs`, `robot://program/{name}`).
+- **신규 MCP 도구 4종 (총 15개).** `delete_program`(파일 삭제), `get_variables`(레지스터/변수 조회·검색), `set_analog_io`(AI/AO 1~16 쓰기, REMOTE 인터록), `reset_scene`(공작물·셀 초기화, REMOTE 인터록)을 추가했습니다.
+- **도구 `annotations` 및 `get_context` 확장.** 모든 도구에 `readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint` 메타데이터를 제공하고, `get_context`에 `io`, `frames`, `zones`, `vision`, `faults`, `payload` 필드를 추가했습니다.
+- **트래픽 모니터 및 헤더 보강.** MCP `tools/call`·`resources/read` 호출을 `TrafficMonitor`(`mcp`)에 기록하고 `MCP-Protocol-Version` 응답 헤더를 반환합니다. 하단 통신 모니터 필터에 `UR RTDE`, `Doosan DRFL`, `EtherNet/IP`, `CC-Link IE Basic`, `MCP` 옵션을 추가했습니다.
+
+### 수정
+- **MCP HTTP 프로토콜 정합성.** 청크 분할 멀티바이트 UTF-8 디코딩 및 바이트 기준(`8 MiB`) 상한 적용, JSON-RPC 빈 배치(`[]`) `400/-32600` 및 `OPTIONS` `204` 처리, `SERVER_INFO.version`을 `package.json`에서 동적으로 읽도록 수정했습니다.
+- **인증·권한 오류 포맷 통일.** `/mcp`의 `401`/`403` 응답을 JSON-RPC 2.0 오류 형식으로 통일하고, `tools/mcp-stdio.js`에 `--token` / `ROBOT_EMU_TOKEN` Bearer 인증 및 HTTP 오류 JSON-RPC 래핑(`202`/`204`/빈 응답 처리 포함)을 추가했습니다.
+- **도구 실행 안정성 및 검증.** `write_program`에서 KUKA `.dat` 보조 파일 기본 `set_main=false`, `run_program`의 `wait_seconds=0` 즉시 반환·이전 `lastReject` 오탐·로그 중복 수정, `awaitMotion` 타임아웃 후 미처리 거부 방지, `validateInput`의 `object`/`array` 원소/`minimum`/`maximum` 검증을 보강했습니다.
+
 ## [1.5.1] - 2026-12-10
 
 ### 변경

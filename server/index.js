@@ -361,18 +361,19 @@ async function handleHttp(req, res) {
   }
   // /api · /mcp 는 로봇을 움직일 수 있으므로 다른 사이트(브라우저)발 요청 및 비허용 IP 차단 + 토큰 인증
   if (url.pathname.startsWith('/api/') || url.pathname === '/mcp') {
+    const isMcp = url.pathname === '/mcp';
+    const sendSecErr = (status, msg, extraHeaders = {}) => {
+      res.writeHead(status, { 'Content-Type': 'application/json', ...extraHeaders });
+      return res.end(JSON.stringify(isMcp ? { jsonrpc: '2.0', id: null, error: { code: -32000, message: msg } } : { error: msg }));
+    };
     const why = requestRejected(req);
     if (why) {
       ctrl.log('comm', `요청 거부 (${url.pathname}): ${why}`);
-      res.writeHead(403, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: why }));
+      return sendSecErr(403, why);
     }
-    if (url.pathname.startsWith('/api/') && req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     const role = authRole(req);
-    if (!role) {
-      res.writeHead(401, { 'Content-Type': 'application/json', 'WWW-Authenticate': 'Bearer' });
-      return res.end(JSON.stringify({ error: '인증 토큰이 필요합니다' }));
-    }
+    if (!role) return sendSecErr(401, '인증 토큰이 필요합니다', { 'WWW-Authenticate': 'Bearer' });
     req._role = role;
   }
   if (url.pathname.startsWith('/api/')) {
@@ -469,7 +470,7 @@ async function handleHttp(req, res) {
   if (url.pathname === '/mcp') {
     if (req._role !== 'admin') {
       res.writeHead(403, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: '읽기 전용(관찰자) 권한입니다' }));
+      return res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: '읽기 전용(관찰자) 권한입니다' } }));
     }
     try { await handleMcp(ctrl, req, res); } catch (e) { if (!res.headersSent) { res.writeHead(500); res.end(); } ctrl.log('comm', `[MCP] 오류: ${e.message}`); }
     return;

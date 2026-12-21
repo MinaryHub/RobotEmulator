@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { VENDORS } from '../../shared/robots.js';
 import { fromVendorPose } from '../../shared/poseformat.js';
 import { mulv } from '../../shared/math.js';
+import { listVars } from '../inspect.js';
 
 const LANG_FILE = { yaskawa: 'inform.js', kawasaki: 'as.js', hyundai: 'hrscript.js', abb: 'rapid.js', kuka: 'krl.js', doosan: 'drl.js', ur: 'urscript.js' };
 const EXT_RE = { yaskawa: /\.jbi$/i, kawasaki: /\.(as|pg)$/i, hyundai: /\.job$/i, abb: /\.(mod|modx|prg|sys|sysx)$/i, kuka: /\.(src|dat)$/i, doosan: /\.(drl|py)$/i, ur: /\.(script|urscript)$/i };
@@ -87,26 +88,35 @@ const numArray = (v, n, what) => {
 
 // 모션 완료(또는 시간 초과)까지 대기. 실패는 Error throw
 async function awaitMotion(ctrl, p, waitSec) {
+  p.catch(() => {}); // 타임아웃 이후 늦게 reject 되어도 unhandledRejection 방지
+  const waitMs = Math.max(0, Math.min(120, Number(waitSec) || 0)) * 1000;
   let timer;
-  const timeout = new Promise((res) => { timer = setTimeout(() => res('timeout'), Math.max(0, Math.min(120, waitSec)) * 1000); });
+  const timeout = waitMs <= 0
+    ? Promise.resolve('timeout')
+    : new Promise((res) => { timer = setTimeout(() => res('timeout'), waitMs); });
   try {
-    const r = await Promise.race([p.then(() => 'done'), timeout]);
-    return r;
+    return await Promise.race([p.then(() => 'done'), timeout]);
   } catch (e) {
     if (e.aborted) return 'aborted';
     throw new Error(`이동 실패 [${e.code ?? 'MOTION'}]: ${e.message}`);
-  } finally { clearTimeout(timer); }
+  } finally { if (timer) clearTimeout(timer); }
 }
 
 function recentLogs(ctrl, n = 30, src) {
   return ctrl.logs.filter((e) => !src || e.src === src).slice(-n).map((e) => `${new Date(e.t).toTimeString().slice(0, 8)} ${e.src} ${e.msg}`);
 }
 
+const RO_ANN = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const MUT_IDEM_ANN = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const MUT_NON_IDEM_ANN = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const DESTR_ANN = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+
 export const TOOLS = [
   {
     name: 'get_context',
-    description: '현재 에뮬레이터 상태를 조회한다: 선택된 로봇(제조사·모델·관절 한계·도달 거리), 로봇 언어와 파일 확장자, 그리퍼와 TCP·그리퍼 I/O 번호, 현재 관절각과 TCP(제조사 표기), 셀 레이아웃(테이블·공작물·장애물·컨베이어 등 주변기기, 로봇 베이스 좌표 mm), 카메라, 프로그램 파일 목록·메인·컴파일 오류·실행 상태. 로봇 프로그램을 작성하기 전에 반드시 먼저 호출해 좌표와 I/O 번호를 확인한다.',
+    description: '현재 에뮬레이터 상태를 조회한다: 선택된 로봇(제조사·모델·관절 한계·도달 거리), 로봇 언어와 파일 확장자, 그리퍼와 TCP·그리퍼 I/O 번호, 현재 관절각과 TCP(제조사 표기), 셀 레이아웃(테이블·공작물·장애물·컨베이어 등 주변기기, 로봇 베이스 좌표 mm), 카메라, I/O·아날로그·그룹 I/O 상태, 좌표계(Tool/User), 안전/간섭 구역, 비전 결과, 고장 주입, 페이로드, 프로그램 파일 목록·메인·컴파일 오류·실행 상태. 로봇 프로그램을 작성하기 전에 반드시 먼저 호출해 좌표와 I/O 번호를 확인한다.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: RO_ANN,
     run(ctrl) {
       const st = ctrl.snapshot();
       const r = ctrl.robot, v = VENDORS[r.vendor];
@@ -119,6 +129,12 @@ export const TOOLS = [
         cell: ctrl.cell?.getLayout ? ctrl.cell.getLayout() : null,
         objects: st.objects.map((o) => ({ id: o.id, size_mm: o.size, p: o.p.map(r2) })),
         ioNames: st.io.names,
+        io: { doOn: st.io.do, diOn: st.io.di, ai: st.aio.ai, ao: st.aio.ao, groups: st.ioGroups },
+        frames: { activeTool: st.frames.activeTool, activeUser: st.frames.activeUser, activeUserFrame: st.activeUserFrame },
+        zones: st.zones,
+        vision: st.vision,
+        faults: st.faults,
+        payload: st.payload,
         cameras: st.cameras,
         program: { files: [...ctrl.files.keys()], main: ctrl.main, status: st.program.status, compileError: st.program.compileError },
         state: { servo: st.servo, mode: st.mode, override: st.override, alarms: st.alarms.map((a) => `[${a.code}] ${a.msg}`), collisionMode: st.collisionMode, blendEnabled: st.blendEnabled },
@@ -130,6 +146,7 @@ export const TOOLS = [
     name: 'get_language_guide',
     description: '현재 로봇 제조사 언어에서 이 에뮬레이터가 지원하는 문법 요약과, 현재 셀 배치에 맞춰 자동 생성한 동작하는 예제 프로그램(파일별 전체 내용)을 반환한다. 새 프로그램을 쓸 때 예제의 파일 구조·좌표 표기·그리퍼 I/O 사용법·툴 정의를 그대로 따른다.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: RO_ANN,
     run(ctrl) {
       return { vendor: ctrl.vendor, language: VENDORS[ctrl.vendor].language, syntax: syntaxSummary(ctrl.vendor), exampleFiles: ctrl.lang.defaultFiles(ctrl) };
     },
@@ -138,6 +155,7 @@ export const TOOLS = [
     name: 'read_program',
     description: '가상 컨트롤러에 저장된 프로그램 파일 내용을 읽는다.',
     input_schema: { type: 'object', properties: { name: { type: 'string', description: '파일 이름 (get_context 의 program.files 중 하나)' } }, required: ['name'], additionalProperties: false },
+    annotations: RO_ANN,
     run(ctrl, { name }) {
       if (!ctrl.files.has(name)) throw new Error(`파일 없음: ${name}. 있는 파일: ${[...ctrl.files.keys()].join(', ') || '(없음)'}`);
       return { name, text: ctrl.files.get(name) };
@@ -151,21 +169,41 @@ export const TOOLS = [
       properties: {
         name: { type: 'string', description: '파일 이름 (예: PICK.JBI, pick.as, 0001.job, MainModule.mod, pick.src / pick.dat)' },
         text: { type: 'string', description: '파일 전체 내용' },
-        set_main: { type: 'boolean', description: 'true 면 이 파일을 메인 프로그램으로 지정 (기본 true, .dat 등 보조 파일은 false)' },
+        set_main: { type: 'boolean', description: 'true 면 이 파일을 메인 프로그램으로 지정 (미지정 시 .dat 보조 파일은 false, 그 외는 true)' },
       },
       required: ['name', 'text'],
       additionalProperties: false,
     },
-    run(ctrl, { name, text, set_main = true }) {
+    annotations: MUT_IDEM_ANN,
+    run(ctrl, { name, text, set_main }) {
       if (!NAME_RE.test(name)) throw new Error(`사용할 수 없는 파일 이름: ${name}`);
       if (!EXT_RE[ctrl.vendor].test(name)) throw new Error(`${VENDORS[ctrl.vendor].name} 언어 파일 확장자가 아닙니다: ${name} (사용 가능: ${VENDORS[ctrl.vendor].ext})`);
       const s = ctrl.vm?.status;
       if (s === 'running' || s === 'paused') throw new Error('프로그램 실행 중에는 파일을 바꿀 수 없습니다. run_program 의 stop 을 먼저 호출하세요.');
+      const makeMain = set_main !== undefined ? !!set_main : !/\.dat$/i.test(name);
       ctrl.loadFiles({ [name]: text });
-      if (set_main) ctrl.setMain(name);
-      ctrl.log('program', `AI: ${name} 저장${set_main ? ' (메인)' : ''}`);
+      if (makeMain) ctrl.setMain(name);
+      ctrl.log('program', `AI: ${name} 저장${makeMain ? ' (메인)' : ''}`);
       ctrl.emit('files');
       return { saved: name, main: ctrl.main, files: [...ctrl.files.keys()], compileError: ctrl.compileError ?? null, ok: !ctrl.compileError };
+    },
+  },
+  {
+    name: 'delete_program',
+    description: '가상 컨트롤러에 저장된 프로그램 파일을 삭제한다. 실행 중에는 삭제할 수 없다.',
+    input_schema: {
+      type: 'object',
+      properties: { name: { type: 'string', description: '삭제할 파일 이름 (get_context 의 program.files 중 하나)' } },
+      required: ['name'],
+      additionalProperties: false,
+    },
+    annotations: DESTR_ANN,
+    run(ctrl, { name }) {
+      if (programBusy(ctrl)) throw new Error('프로그램 실행 중에는 파일을 삭제할 수 없습니다. run_program 의 stop 을 먼저 호출하세요.');
+      if (!ctrl.files.has(name)) throw new Error(`파일 없음: ${name}. 있는 파일: ${[...ctrl.files.keys()].join(', ') || '(없음)'}`);
+      ctrl.deleteFile(name);
+      ctrl.log('program', `AI: ${name} 삭제`);
+      return { deleted: name, main: ctrl.main, files: [...ctrl.files.keys()], compileError: ctrl.compileError ?? null };
     },
   },
   {
@@ -180,8 +218,10 @@ export const TOOLS = [
       required: ['action'],
       additionalProperties: false,
     },
+    annotations: MUT_NON_IDEM_ANN,
     async run(ctrl, { action, wait_seconds = 30 }) {
-      const logStart = ctrl.logs.length ? ctrl.logs[ctrl.logs.length - 1].t : 0;
+      const lastLog = ctrl.logs.at(-1) || null;
+      const prevRejT = ctrl.lastReject?.t ?? null;
       let started = null;
       switch (action) {
         case 'stop': ctrl.stopProgram(); break;
@@ -191,21 +231,31 @@ export const TOOLS = [
         case 'start': case 'step': {
           if (!ctrl.servo && ctrl.setServo(true, AI_SOURCE) === false) throw rejectError(ctrl, '서보 ON');
           started = await ctrl.start({ step: action === 'step', source: AI_SOURCE });
-          if (!started && ctrl.lastReject?.op === 'start') throw rejectError(ctrl, '프로그램 시작');
+          if (!started && ctrl.lastReject && ctrl.lastReject.t !== prevRejT && ctrl.lastReject.op === 'start') throw rejectError(ctrl, '프로그램 시작');
           if (started) {
-            const until = Date.now() + Math.max(0, Math.min(120, Number(wait_seconds) || 0)) * 1000;
-            await sleep(200);
-            while (Date.now() < until && ctrl.vm?.status === 'running' && !ctrl.held && !ctrl.alarms.length) await sleep(200);
+            const waitMs = Math.max(0, Math.min(120, Number(wait_seconds) || 0)) * 1000;
+            if (waitMs > 0) {
+              const until = Date.now() + waitMs;
+              await sleep(200);
+              while (Date.now() < until && ctrl.vm?.status === 'running' && !ctrl.held && !ctrl.alarms.length) await sleep(200);
+            }
           }
           break;
         }
         default: throw new Error(`알 수 없는 action: ${action}`);
       }
       const st = programStatus(ctrl);
+      let logs;
+      if (action === 'status') {
+        logs = ctrl.logs.slice(-20);
+      } else {
+        const idx = lastLog ? ctrl.logs.lastIndexOf(lastLog) : -1;
+        logs = (idx >= 0 ? ctrl.logs.slice(idx + 1) : ctrl.logs.slice(-40)).slice(-40);
+      }
       return {
         action, started, ...st,
         stillRunning: st.status === 'running',
-        logs: ctrl.logs.filter((e) => e.t >= logStart).slice(-40).map((e) => `${e.src} ${e.msg}`),
+        logs: logs.map((e) => `${e.src} ${e.msg}`),
       };
     },
   },
@@ -222,6 +272,7 @@ export const TOOLS = [
       required: ['on'],
       additionalProperties: false,
     },
+    annotations: MUT_IDEM_ANN,
     run(ctrl, { on, reset_alarms = false }) {
       if (on && reset_alarms) ctrl.resetAlarms();
       const r = ctrl.setServo(on, AI_SOURCE);
@@ -248,6 +299,7 @@ export const TOOLS = [
       },
       additionalProperties: false,
     },
+    annotations: MUT_NON_IDEM_ANN,
     async run(ctrl, input) {
       const { home, joints, joint_offsets, pose, offset_mm, frame = 'base', motion = 'joint', speed_percent = 20, wait_seconds = 30 } = input;
       const targets = [home ? 'home' : null, joints && 'joints', joint_offsets && 'joint_offsets', pose && 'pose', offset_mm && 'offset_mm'].filter(Boolean);
@@ -289,6 +341,7 @@ export const TOOLS = [
       required: ['action'],
       additionalProperties: false,
     },
+    annotations: MUT_IDEM_ANN,
     run(ctrl, { action }) {
       if (action === 'hold') ctrl.hold();
       else if (action === 'resume') { if (ctrl.resume(AI_SOURCE) === false) throw rejectError(ctrl, '재개'); }
@@ -314,12 +367,35 @@ export const TOOLS = [
       required: ['type', 'n', 'value'],
       additionalProperties: false,
     },
+    annotations: MUT_IDEM_ANN,
     run(ctrl, { type, n, value }) {
       checkRemoteMode(ctrl, `${type.toUpperCase()}${n} 쓰기`, 'I/O');
       if (type === 'do') ctrl.setDO(n, value); else ctrl.setDI(n, value);
       ctrl.log('system', `AI: ${type.toUpperCase()}${n} = ${value ? 'ON' : 'OFF'}`);
       const st = ctrl.snapshot();
       return { type, n, value: type === 'do' ? ctrl.getDO(n) : ctrl.getDI(n), doOn: st.io.do, diOn: st.io.di };
+    },
+  },
+  {
+    name: 'set_analog_io',
+    description: '가상 컨트롤러 아날로그 I/O(AI/AO 1~16)를 쓴다. REMOTE 모드에서만 가능.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['ai', 'ao'] },
+        n: { type: 'integer', minimum: 1, maximum: 16, description: '아날로그 채널 번호 (1~16)' },
+        value: { type: 'number', description: '설정할 값' },
+      },
+      required: ['type', 'n', 'value'],
+      additionalProperties: false,
+    },
+    annotations: MUT_IDEM_ANN,
+    run(ctrl, { type, n, value }) {
+      checkRemoteMode(ctrl, `${type.toUpperCase()}${n} 쓰기`, '아날로그 I/O');
+      if (type === 'ao') ctrl.setAO(n, value); else ctrl.setAI(n, value);
+      const val = type === 'ao' ? ctrl.getAO(n) : ctrl.getAI(n);
+      ctrl.log('system', `AI: ${type.toUpperCase()}${n} = ${val}`);
+      return { type, n, value: val };
     },
   },
   {
@@ -331,6 +407,7 @@ export const TOOLS = [
       required: ['action'],
       additionalProperties: false,
     },
+    annotations: MUT_IDEM_ANN,
     async run(ctrl, { action }) {
       checkRemoteMode(ctrl, `그리퍼 ${action === 'close' ? '닫기' : '열기'}`, '그리퍼');
       const g = ctrl.gripperIO, close = action === 'close';
@@ -345,6 +422,50 @@ export const TOOLS = [
     },
   },
   {
+    name: 'reset_scene',
+    description: 'REMOTE 모드에서만 가능. 공작물·셀 주변기기 상태를 초기 위치로 되돌린다. 프로그램 실행 중에는 사용할 수 없다.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: MUT_IDEM_ANN,
+    run(ctrl) {
+      checkRemoteMode(ctrl, '셀/공작물 초기화', '셀 초기화');
+      if (programBusy(ctrl)) throw new Error('프로그램 실행 중에는 셀을 초기화할 수 없습니다. run_program 의 stop 을 먼저 호출하세요.');
+      if (ctrl.grip?.closed || ctrl.grip?.holding) {
+        if (ctrl.gripperIO?.close) ctrl.setDO(ctrl.gripperIO.close, false);
+        ctrl.gripperCmd(false);
+      }
+      ctrl.resetScene();
+      ctrl.log('system', 'AI: 공작물·셀 초기화');
+      return { ok: true, objects: ctrl.snapshot().objects.map((o) => ({ id: o.id, p: o.p.map(r2) })) };
+    },
+  },
+  {
+    name: 'get_variables',
+    description: '가상 컨트롤러의 레지스터 및 컴파일된 프로그램 변수 목록을 조회한다.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        search: { type: 'string', description: '범위·이름·형·값 검색어 (대소문자 무시)' },
+        scope: { type: 'string', description: '범위 필터 (부분 일치, 대소문자 무시)' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: '최대 반환 개수 (1~200, 기본 100)' },
+      },
+      additionalProperties: false,
+    },
+    annotations: RO_ANN,
+    run(ctrl, { search, scope, limit = 100 } = {}) {
+      let list = listVars(ctrl, 400);
+      if (scope) {
+        const sc = String(scope).toLowerCase();
+        list = list.filter((v) => String(v.scope ?? '').toLowerCase().includes(sc));
+      }
+      if (search) {
+        const q = String(search).toLowerCase();
+        list = list.filter((v) => `${v.scope} ${v.name} ${v.type} ${v.value}`.toLowerCase().includes(q));
+      }
+      const cap = Math.max(1, Math.min(200, Number(limit) || 100));
+      return { total: list.length, variables: list.slice(0, cap) };
+    },
+  },
+  {
     name: 'get_logs',
     description: '컨트롤러 로그(시스템·프로그램 PRINT/MSG·그리퍼·통신·알람)의 최근 항목을 반환한다.',
     input_schema: {
@@ -355,24 +476,33 @@ export const TOOLS = [
       },
       additionalProperties: false,
     },
+    annotations: RO_ANN,
     run(ctrl, { limit = 40, source } = {}) {
       return { logs: recentLogs(ctrl, Math.max(1, Math.min(200, Number(limit) || 40)), source) };
     },
   },
 ];
 
-// 최소 JSON Schema 검증 (type / required / enum / additionalProperties:false)
+// 최소 JSON Schema 검증 (type / required / enum / minimum / maximum / array items / additionalProperties:false)
 export function validateInput(tool, input) {
   const s = tool.input_schema;
   if (input == null || typeof input !== 'object' || Array.isArray(input)) return '입력은 객체여야 합니다';
   for (const k of s.required || []) if (!(k in input)) return `필수 항목 누락: ${k}`;
+  const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+  const checkElem = (x, t) => (t === 'integer' ? Number.isInteger(x) : t === 'number' ? isNum(x) : t === 'object' ? (x !== null && typeof x === 'object' && !Array.isArray(x)) : typeof x === t);
   for (const [k, v] of Object.entries(input)) {
     const p = s.properties?.[k];
     if (!p) { if (s.additionalProperties === false) return `알 수 없는 항목: ${k}`; continue; }
-    const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
-    const ok = p.type === 'integer' ? Number.isInteger(v) : p.type === 'number' ? isNum(v)
-      : p.type === 'array' ? Array.isArray(v) && (p.items?.type !== 'number' || v.every(isNum)) : typeof v === p.type;
+    let ok;
+    if (p.type === 'integer') ok = Number.isInteger(v);
+    else if (p.type === 'number') ok = isNum(v);
+    else if (p.type === 'object') ok = v !== null && typeof v === 'object' && !Array.isArray(v);
+    else if (p.type === 'array') {
+      ok = Array.isArray(v) && (!p.items?.type || v.every((x) => checkElem(x, p.items.type)));
+    } else ok = typeof v === p.type;
     if (!ok) return `${k}: ${p.type} 형식이어야 합니다`;
+    if ((p.type === 'number' || p.type === 'integer') && p.minimum !== undefined && v < p.minimum) return `${k}: ${p.minimum} 이상이어야 합니다`;
+    if ((p.type === 'number' || p.type === 'integer') && p.maximum !== undefined && v > p.maximum) return `${k}: ${p.maximum} 이하이어야 합니다`;
     if (p.enum && !p.enum.includes(v)) return `${k}: ${p.enum.join('|')} 중 하나여야 합니다`;
   }
   return null;
