@@ -133,7 +133,7 @@ export class ChatSession {
 
 export function summarizeInput(name, input = {}) {
   if (name === 'write_program') return `${input.name} (${String(input.text ?? '').split('\n').length}줄)`;
-  if (name === 'read_program') return input.name;
+  if (name === 'read_program' || name === 'delete_program') return input.name;
   if (name === 'run_program') return input.action;
   if (name === 'set_servo') return input.on ? 'ON' : 'OFF';
   if (name === 'move_robot') {
@@ -142,6 +142,9 @@ export function summarizeInput(name, input = {}) {
   }
   if (name === 'gripper' || name === 'stop_robot') return input.action;
   if (name === 'set_io') return `${String(input.type).toUpperCase()}${input.n}=${input.value ? 'ON' : 'OFF'}`;
+  if (name === 'set_analog_io') return `${String(input.type).toUpperCase()}${input.n}=${input.value}`;
+  if (name === 'get_variables') return input.search || input.scope || '';
+  if (name === 'reset_scene') return '초기화';
   return '';
 }
 
@@ -150,6 +153,9 @@ export function summarizeResult(name, r) {
   try {
     const o = JSON.parse(r.text);
     if (name === 'write_program') return o.compileError ? `컴파일 오류 ${o.compileError.file ?? ''}:${o.compileError.line ?? ''} ${o.compileError.msg}` : '컴파일 OK';
+    if (name === 'delete_program') return '삭제 완료';
+    if (name === 'get_variables') return `변수 ${o.variables?.length ?? 0}개`;
+    if (name === 'reset_scene') return `공작물 ${o.objects?.length ?? 0}개 초기화`;
     if (name === 'run_program') {
       const parts = [o.status?.toUpperCase()];
       if (o.lastCycle && o.status === 'done') parts.push(`사이클 ${o.lastCycle.total_s}s`);

@@ -1,13 +1,19 @@
 // AI 연동: 도구(tools.js), MCP HTTP 서버(mcp.js), Claude 채팅 루프(chat.js — 가짜 클라이언트로 검증, 네트워크 없음)
 import http from 'node:http';
 import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { Controller } from '../server/controller.js';
-import { TOOLS, callTool } from '../server/ai/tools.js';
+import { TOOLS, callTool, validateInput } from '../server/ai/tools.js';
 import { handleMcp } from '../server/ai/mcp.js';
 import { ChatSession } from '../server/ai/chat.js';
 import { ClaudeCodeSession, spawnArgs } from '../server/ai/chat-cli.js';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
+
+const PKG_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const MCP_STDIO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../tools/mcp-stdio.js');
 
 let fail = 0;
 const ok = (c, m) => { console.log(`${c ? '  OK ' : '  NG '} ${m}`); if (!c) fail++; };
@@ -125,6 +131,69 @@ ok((await callTool(ctrl, 'read_program', { name: 'NONE.JBI' })).isError, '없는
   ctrl.resetAlarms();
 }
 
+// 1c) 신규 도구 및 수정 사항 검증
+{
+  // Enriched get_context
+  const c2 = await J(callTool(ctrl, 'get_context', {}));
+  ok(Array.isArray(c2.io?.doOn) && Array.isArray(c2.io?.ai) && c2.frames?.activeTool !== undefined && Array.isArray(c2.zones) && c2.faults && c2.payload, 'get_context: io/frames/zones/vision/faults/payload 포함');
+
+  // validateInput: object null/array rejection & array items type & min/max
+  const objTool = { input_schema: { type: 'object', properties: { cfg: { type: 'object' }, tags: { type: 'array', items: { type: 'string' } }, n: { type: 'integer', minimum: 1, maximum: 5 } }, additionalProperties: false } };
+  ok(validateInput(objTool, { cfg: null }) !== null && validateInput(objTool, { cfg: [] }) !== null && validateInput(objTool, { cfg: {} }) === null, 'validateInput: object null/배열 거부');
+  ok(validateInput(objTool, { tags: ['a', 1] }) !== null && validateInput(objTool, { tags: ['a', 'b'] }) === null, 'validateInput: array 원소 타입 검증');
+  ok(validateInput(objTool, { n: 0 }) !== null && validateInput(objTool, { n: 6 }) !== null && validateInput(objTool, { n: 3 }) === null, 'validateInput: minimum/maximum 검증');
+
+  // write_program: KUKA .dat 는 기본 set_main=false
+  const kctrl = new Controller();
+  kctrl.setRobot('kuka-kr6-r900');
+  const ksrc = 'DEF MAIN_K()\n  WAIT SEC 0.05\nEND\n';
+  await callTool(kctrl, 'write_program', { name: 'main_k.src', text: ksrc });
+  const kdat = await J(callTool(kctrl, 'write_program', { name: 'main_k.dat', text: 'DEFDAT MAIN_K\nENDDAT\n' }));
+  ok(kdat.main === 'main_k.src', 'write_program: KUKA .dat 기본 set_main=false');
+  clearInterval(kctrl._timer);
+
+  // delete_program
+  await callTool(ctrl, 'write_program', { name: 'DEL.JBI', text: '/JOB\n//NAME DEL\n//INST\nNOP\nEND\n', set_main: false });
+  const delOk = await J(callTool(ctrl, 'delete_program', { name: 'DEL.JBI' }));
+  ok(!delOk.files.includes('DEL.JBI'), 'delete_program: 파일 삭제');
+  ok((await callTool(ctrl, 'delete_program', { name: 'DEL.JBI' })).isError, 'delete_program: 없는 파일 거부');
+
+  // get_variables
+  ctrl.regs.set('I:7', 123);
+  const varsAll = await J(callTool(ctrl, 'get_variables', { search: '123' }));
+  ok(varsAll.variables.some((v) => String(v.value) === '123' || v.name.includes('7')), 'get_variables: 레지스터 검색');
+
+  // set_analog_io (인터록 + 범위 검사)
+  ctrl.setMode('TEACH', 'ui');
+  ok((await callTool(ctrl, 'set_analog_io', { type: 'ao', n: 1, value: 3.5 })).isError, 'TEACH 모드: set_analog_io 거부');
+  ctrl.setMode('REMOTE', 'ui');
+  const ao = await J(callTool(ctrl, 'set_analog_io', { type: 'ao', n: 1, value: 3.5 }));
+  const ai = await J(callTool(ctrl, 'set_analog_io', { type: 'ai', n: 2, value: -1.25 }));
+  ok(ao.value === 3.5 && ai.value === -1.25, 'set_analog_io: AO/AI 쓰기·읽기');
+  ok((await callTool(ctrl, 'set_analog_io', { type: 'ao', n: 17, value: 1 })).isError, 'set_analog_io: 채널 범위 초과 거부');
+
+  // reset_scene (인터록 + 복원)
+  ctrl.resetScene();
+  const origP = [...ctrl.objects[0].pose.p];
+  ctrl.objects[0].pose.p[0] += 55;
+  ctrl.setMode('TEACH', 'ui');
+  ok((await callTool(ctrl, 'reset_scene', {})).isError, 'TEACH 모드: reset_scene 거부');
+  ctrl.setMode('REMOTE', 'ui');
+  const rs = await J(callTool(ctrl, 'reset_scene', {}));
+  ok(rs.ok && Math.abs(ctrl.objects[0].pose.p[0] - origP[0]) < 0.01, 'reset_scene: 공작물 원위치 복원');
+
+  // run_program wait_seconds=0 즉시 반환 + 이전 lastReject 오탐 없음
+  ctrl.setMode('TEACH', 'ui');
+  await callTool(ctrl, 'run_program', { action: 'start', wait_seconds: 1 }); // stale reject 기록
+  ctrl.setMode('REMOTE', 'ui');
+  ctrl.setServo(true, 'ui');
+  await callTool(ctrl, 'run_program', { action: 'reset' });
+  const t0 = Date.now();
+  const r0 = await J(callTool(ctrl, 'run_program', { action: 'start', wait_seconds: 0 }));
+  ok(Date.now() - t0 < 150 && r0.started === true, `run_program wait_seconds=0 즉시 반환 (${Date.now() - t0}ms)`);
+  await callTool(ctrl, 'run_program', { action: 'stop' });
+}
+
 // 2) MCP (Streamable HTTP, JSON 응답)
 const srv = http.createServer((req, res) => handleMcp(ctrl, req, res));
 await new Promise((res) => srv.listen(0, '127.0.0.1', res));
@@ -134,25 +203,63 @@ const post = (raw, headers = {}) => new Promise((resolve, reject) => {
   const req = http.request(url, { method: 'POST', agent: false, headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Connection: 'close', ...headers } }, (r) => {
     let data = '';
     r.on('data', (c) => (data += c));
-    r.on('end', () => resolve({ status: r.statusCode, json: async () => JSON.parse(data) }));
+    r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, json: async () => JSON.parse(data) }));
   });
   req.on('error', reject);
   req.end(raw);
 });
 const rpc = (body, headers) => post(JSON.stringify(body), headers);
-let res = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+let res = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }, { 'MCP-Protocol-Version': '2025-06-18' });
 let body = await res.json();
-ok(res.status === 200 && body.result.protocolVersion === '2025-06-18' && body.result.capabilities.tools, 'MCP initialize');
+ok(res.status === 200 && body.result.protocolVersion === '2025-06-18' && body.result.capabilities.tools && body.result.capabilities.resources && body.result.serverInfo.version === PKG_VERSION && res.headers['mcp-protocol-version'] === '2025-06-18', `MCP initialize (version=${body.result.serverInfo.version})`);
 res = await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' });
 ok(res.status === 202, 'MCP 알림 → 202');
 body = await (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json();
-ok(body.result.tools.length === TOOLS.length && body.result.tools.every((t) => t.inputSchema?.type === 'object'), `MCP tools/list (${body.result.tools.length}개)`);
+ok(body.result.tools.length === TOOLS.length && body.result.tools.every((t) => t.inputSchema?.type === 'object' && t.annotations?.readOnlyHint !== undefined), `MCP tools/list + annotations (${body.result.tools.length}개)`);
+const delToolMeta = body.result.tools.find((t) => t.name === 'delete_program');
+ok(delToolMeta?.annotations?.destructiveHint === true, 'MCP delete_program destructiveHint=true');
 body = await (await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_context', arguments: {} } })).json();
 ok(body.result.isError === false && JSON.parse(body.result.content[0].text).robot.id === 'yaskawa-gp7', 'MCP tools/call');
 body = await (await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'read_program', arguments: {} } })).json();
 ok(body.result.isError === true, 'MCP 도구 입력 오류 → isError');
 body = await (await rpc({ jsonrpc: '2.0', id: 5, method: 'nope' })).json();
 ok(body.error?.code === -32601, 'MCP 모르는 메서드 → -32601');
+
+// MCP Resources
+body = await (await rpc({ jsonrpc: '2.0', id: 10, method: 'resources/list' })).json();
+ok(body.result.resources.some((x) => x.uri === 'robot://context') && body.result.resources.some((x) => x.uri === 'robot://program/AI.JBI'), 'MCP resources/list');
+body = await (await rpc({ jsonrpc: '2.0', id: 11, method: 'resources/templates/list' })).json();
+ok(body.result.resourceTemplates.some((x) => x.uriTemplate === 'robot://program/{name}'), 'MCP resources/templates/list');
+body = await (await rpc({ jsonrpc: '2.0', id: 12, method: 'resources/read', params: { uri: 'robot://io' } })).json();
+ok(JSON.parse(body.result.contents[0].text).doOn !== undefined, 'MCP resources/read robot://io');
+body = await (await rpc({ jsonrpc: '2.0', id: 13, method: 'resources/read', params: { uri: 'robot://program/AI.JBI' } })).json();
+ok(body.result.contents[0].text.includes('//NAME AI'), 'MCP resources/read robot://program/AI.JBI');
+body = await (await rpc({ jsonrpc: '2.0', id: 14, method: 'resources/read', params: { uri: 'robot://missing' } })).json();
+ok(body.error?.code === -32002, 'MCP resources/read 없는 리소스 → -32002');
+
+// MCP empty batch [], OPTIONS 204, chunked multibyte UTF-8 Korean payload
+res = await post('[]');
+ok(res.status === 400 && (await res.json()).error.code === -32600, 'MCP 빈 배치 [] → 400 / -32600');
+const optStatus = await new Promise((resolve, reject) => {
+  const req = http.request(url, { method: 'OPTIONS', agent: false, headers: { Connection: 'close' } }, (r) => { r.resume(); r.on('end', () => resolve(r.statusCode)); });
+  req.on('error', reject);
+  req.end();
+});
+ok(optStatus === 204, 'MCP OPTIONS → 204');
+const mbPayload = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'write_program', arguments: { name: 'UTF8.JBI', text: '/JOB\n//NAME UTF8\n//INST\nNOP\n\' 한글 테스트 🚀\nEND\n', set_main: false } } }), 'utf8');
+const mbBody = await new Promise((resolve, reject) => {
+  const req = http.request(url, { method: 'POST', agent: false, headers: { 'Content-Type': 'application/json', Connection: 'close' } }, (r) => {
+    let data = '';
+    r.on('data', (c) => (data += c));
+    r.on('end', () => resolve(JSON.parse(data)));
+  });
+  req.on('error', reject);
+  const split = mbPayload.indexOf(0xed) + 1; // 3바이트 한글 문자 중간에서 청크 분할
+  req.write(mbPayload.subarray(0, split));
+  req.end(mbPayload.subarray(split));
+});
+ok(mbBody.result?.isError === false && ctrl.files.get('UTF8.JBI')?.includes('한글 테스트 🚀'), 'MCP 청크 분할 멀티바이트 UTF-8 보존');
+
 res = await rpc({ jsonrpc: '2.0', id: 6, method: 'ping' }, { Origin: 'http://evil.example' });
 ok(res.status === 403, 'MCP 외부 Origin 거부');
 res = await rpc({ jsonrpc: '2.0', id: 7, method: 'ping' }, { Origin: 'http://evil.example:3000', Host: 'evil.example:3000' });
@@ -162,6 +269,39 @@ ok(res.status === 200, 'MCP 같은 출처 Origin 허용');
 res = await post('{bad');
 ok(res.status === 400 && (await res.json()).error.code === -32700, 'MCP 잘못된 JSON → -32700');
 srv.close();
+
+// 2b) tools/mcp-stdio.js 브리지 서브프로세스 (Bearer 토큰 전달 + HTTP 401 오류 래핑)
+{
+  let seenAuth = [];
+  const authSrv = http.createServer((req, res) => {
+    seenAuth.push(req.headers.authorization || '');
+    if (req.headers.authorization !== 'Bearer secret-tok') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    handleMcp(ctrl, req, res);
+  });
+  await new Promise((res) => authSrv.listen(0, '127.0.0.1', res));
+  const authUrl = `http://127.0.0.1:${authSrv.address().port}/mcp`;
+  const runStdio = (args, lines) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [MCP_STDIO, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.on('error', reject);
+    child.on('close', () => resolve(out.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))));
+    for (const l of lines) child.stdin.write(JSON.stringify(l) + '\n');
+    child.stdin.end();
+  });
+  const okMsgs = await runStdio([authUrl, '--token', 'secret-tok'], [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_context', arguments: {} } },
+  ]);
+  ok(okMsgs.length === 2 && okMsgs[0].result?.serverInfo?.version === PKG_VERSION && okMsgs[1].result?.isError === false && seenAuth.every((a) => a === 'Bearer secret-tok'), 'mcp-stdio: --token Bearer 헤더 전달 및 initialize/tools/call');
+  const errMsgs = await runStdio([authUrl], [{ jsonrpc: '2.0', id: 9, method: 'ping' }]);
+  ok(errMsgs.length === 1 && errMsgs[0].id === 9 && errMsgs[0].error?.code === -32000 && /HTTP 401/.test(errMsgs[0].error.message), 'mcp-stdio: HTTP 401 비-JSON-RPC 응답 → JSON-RPC 오류 래핑');
+  authSrv.close();
+}
 
 // 3) 채팅 루프 (가짜 Claude 클라이언트: 1턴 도구 호출 → 2턴 답변)
 function fakeStream(content, stop_reason) {
