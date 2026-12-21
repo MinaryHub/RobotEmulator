@@ -7,7 +7,7 @@
 
 릴리스 절차는 [README의 버전 관리](README.ko.md#버전-관리와-업데이트) 절을 보십시오.
 
-## [1.5.1] - 2026-12-21
+## [1.5.2] - 2026-12-21
 
 ### 추가
 - **MCP Resources 지원.** `resources/list`, `resources/templates/list`, `resources/read`를 추가했습니다 (`robot://context`, `robot://io`, `robot://variables`, `robot://programs`, `robot://logs`, `robot://program/{name}`).
@@ -19,6 +19,11 @@
 - **MCP HTTP 프로토콜 정합성.** 청크 분할 멀티바이트 UTF-8 디코딩 및 바이트 기준(`8 MiB`) 상한 적용, JSON-RPC 빈 배치(`[]`) `400/-32600` 및 `OPTIONS` `204` 처리, `SERVER_INFO.version`을 `package.json`에서 동적으로 읽도록 수정했습니다.
 - **인증·권한 오류 포맷 통일.** `/mcp`의 `401`/`403` 응답을 JSON-RPC 2.0 오류 형식으로 통일하고, `tools/mcp-stdio.js`에 `--token` / `ROBOT_EMU_TOKEN` Bearer 인증 및 HTTP 오류 JSON-RPC 래핑(`202`/`204`/빈 응답 처리 포함)을 추가했습니다.
 - **도구 실행 안정성 및 검증.** `write_program`에서 KUKA `.dat` 보조 파일 기본 `set_main=false`, `run_program`의 `wait_seconds=0` 즉시 반환·이전 `lastReject` 오탐·로그 중복 수정, `awaitMotion` 타임아웃 후 미처리 거부 방지, `validateInput`의 `object`/`array` 원소/`minimum`/`maximum` 검증을 보강했습니다.
+
+## [1.5.1] - 2026-12-10
+
+### 변경
+- 정보(About) 창 및 툴팁에서 후원하기 UI를 숨김 처리했습니다.
 
 ## [1.5.0] - 2026-11-27
 

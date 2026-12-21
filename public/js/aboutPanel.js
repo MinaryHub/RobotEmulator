@@ -63,8 +63,7 @@ function render() {
   setLink($('#abIssues'), L.issues);
   setLink($('#abBug'), issueUrl('bug_report.yml', lang === 'en' ? '[Bug] ' : '[버그] '));
   setLink($('#abIdea'), issueUrl('feature_request.yml', lang === 'en' ? '[Feature] ' : '[제안] '));
-  $('#abSponsorSec').hidden = !L.sponsor;
-  setLink($('#abSponsor'), L.sponsor);
+  $('#abSponsorSec').hidden = true;
   const b = $('#btnUpdate');
   b.classList.toggle('hidden', !(u.available && u.latest));
   if (u.available && u.latest) b.textContent = u.applying ? '⏳ 업데이트 중' : `⬆ v${u.latest.version}`;
