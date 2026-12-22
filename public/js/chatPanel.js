@@ -53,11 +53,23 @@ export function initChatPanel({ send }) {
   $('#chatNew').onclick = () => { wsSend({ cmd: 'chatReset' }); log.innerHTML = ''; hadMessages = false; setBusy(false); showWelcome(); };
   $('#chatClose').onclick = () => toggleChat(false);
   $('#btnChat').onclick = () => toggleChat();
-  try { if (localStorage.getItem('chatOpen') === '1') toggleChat(true); } catch { /* 저장소 사용 불가 */ }
+  try {
+    if (localStorage.getItem('chatOpen') === '1' && !window.matchMedia('(max-width: 960px)').matches) toggleChat(true);
+  } catch { /* 저장소 사용 불가 */ }
 }
 
 function toggleChat(on) {
+  const isMobile = window.matchMedia('(max-width: 960px)').matches;
   const main = document.querySelector('main');
+  if (isMobile) {
+    const curOpen = document.body.dataset.mpane === 'chat';
+    on = on ?? !curOpen;
+    main.classList.toggle('chat-open', on);
+    $('#btnChat').classList.toggle('active', on);
+    document.querySelector(`#mobileNav button[data-mpane="${on ? 'chat' : 'view'}"]`)?.click();
+    if (on) setTimeout(() => input.focus(), 50);
+    return;
+  }
   on = on ?? !main.classList.contains('chat-open');
   main.classList.toggle('chat-open', on);
   $('#btnChat').classList.toggle('active', on);
