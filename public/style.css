@@ -2,7 +2,7 @@
   --bg: #15181c; --panel: #1e2228; --panel2: #262b33; --line: #343b45;
   --fg: #e3e7ec; --dim: #8c96a3; --acc: #3d8bfd; --ok: #2fbf71; --warn: #f0a020; --bad: #e5484d;
   --code-bg: #0f1215; --head-bg: #101317; --ov-bg: rgba(12, 14, 17, .78);
-  --left-w: 340px; --right-w: 540px; --chat-w: 380px; --foot-h: 200px;
+  --left-w: 340px; --right-w: 540px; --chat-w: 380px; --foot-h: 200px; --mnav-h: 56px;
   --mono: 'Cascadia Mono', Consolas, 'D2Coding', monospace;
   font-size: 13px;
 }
@@ -12,11 +12,11 @@
   --code-bg: #f4f6f9; --head-bg: #e4e8ee; --ov-bg: rgba(255, 255, 255, .86);
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: 'Segoe UI', 'Malgun Gothic', system-ui, sans-serif; }
-body { display: grid; grid-template-rows: 48px 1fr var(--foot-h); height: 100vh; overflow: hidden; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: 'Segoe UI', 'Malgun Gothic', system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+body { display: grid; grid-template-rows: 48px 1fr var(--foot-h); height: 100vh; height: 100dvh; overflow: hidden; }
 button, select, input { font: inherit; color: inherit; }
 button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
-button { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 5px 10px; cursor: pointer; }
+button { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 5px 10px; cursor: pointer; touch-action: manipulation; }
 button:hover { border-color: #56606d; background: #2d333c; }
 :root[data-theme="light"] button:hover { border-color: #94a3b8; background: #eef2f6; }
 button.primary { background: #23497f; border-color: #2f5fa5; color: #fff; }
@@ -508,3 +508,300 @@ main.chat-open #chat { display: flex; }
 .payload-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .payload-row input { width: 76px; text-align: right; font-family: var(--mono); }
 #dtAlign.active { background: var(--acc); border-color: var(--acc); color: #fff; }
+
+/* 모바일 하단 내비게이션 (데스크톱 숨김) */
+.mobile-nav { display: none; }
+
+/* 터치 기기 공통: 조그 길게 누르기 방해 방지 · I/O 이름표 편집 아이콘 상시 표시 */
+.jog button { touch-action: none; -webkit-touch-callout: none; }
+@media (hover: none) {
+  .io div .ed { display: block; opacity: .55; }
+}
+
+/* 모바일 · 세로 태블릿 (<= 960px): 단일 활성 패널 + 하단 내비게이션 바 */
+@media (max-width: 960px) {
+  body {
+    grid-template-rows: auto minmax(0, 1fr) calc(var(--mnav-h) + env(safe-area-inset-bottom));
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  /* 헤더: 1줄(로고 · 주요 버튼 · 비상정지) + 2줄(상태 배지) + 3줄(제조사 · 모델 · 그리퍼) */
+  header {
+    grid-row: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 6px max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
+    overflow: visible;
+  }
+  .brand { order: 1; margin-right: auto; }
+  .brand .bt { display: none; }
+  .logo { vertical-align: middle; margin-right: 0; }
+  #btnProject, #btnChat, #btnUpdate, #btnTheme, #btnAbout {
+    order: 2;
+    padding: 4px 8px;
+    font-size: 13px;
+    min-height: 32px;
+  }
+  #btnKeys { display: none; }
+  #btnProject { font-size: 0; padding: 4px 8px; }
+  #btnProject::before { content: '📁'; font-size: 14px; }
+  #btnChat { font-size: 0; padding: 4px 8px; }
+  #btnChat::before { content: '✦'; font-size: 14px; }
+  #btnUpdate { font-size: 0; padding: 4px 8px; }
+  #btnUpdate::before { content: '⬆'; font-size: 13px; }
+  .estop {
+    order: 3;
+    height: 34px;
+    padding: 0 10px 0 4px;
+    font-size: 12px;
+    gap: 4px;
+    flex: none;
+  }
+  .estop::before { width: 18px; height: 18px; }
+  .hstat {
+    order: 4;
+    flex: 0 0 100%;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 5px;
+    padding: 1px 0;
+  }
+  .hstat::-webkit-scrollbar { display: none; }
+  .pill { padding: 2px 7px; font-size: 10.5px; flex: none; }
+  .hsel {
+    order: 5;
+    flex: 0 0 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .hsel label { font-size: 0; gap: 0; width: 100%; }
+  .hsel select { width: 100%; max-width: none; min-width: 0; font-size: 12.5px; padding: 4px; min-height: 30px; }
+  #btnClaimLock { font-size: 11px; padding: 2px 7px; }
+
+  /* 리사이저 숨김 */
+  .resizer { display: none; }
+
+  /* 메인 영역: 선택된 패널만 grid-row 2 에 100% 표시 */
+  main, main.chat-open {
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
+    grid-template-columns: 1fr;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  body[data-mpane="foot"] main { display: none !important; }
+  #view, #left, #right, #chat, footer {
+    display: none !important;
+    border: none;
+    width: 100%;
+    height: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+  }
+  body[data-mpane="view"] #view { display: block !important; }
+  body[data-mpane="left"] #left,
+  body[data-mpane="right"] #right,
+  body[data-mpane="chat"] #chat { display: flex !important; }
+  body[data-mpane="foot"] footer {
+    display: flex !important;
+    grid-row: 2;
+    flex-direction: column;
+  }
+
+  /* 하단 내비게이션 바 */
+  .mobile-nav {
+    grid-row: 3;
+    display: flex;
+    align-items: stretch;
+    background: var(--head-bg);
+    border-top: 1px solid var(--line);
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    z-index: 25;
+  }
+  .mobile-nav button {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    border: none;
+    border-radius: 0;
+    border-top: 2px solid transparent;
+    background: transparent;
+    color: var(--dim);
+    padding: 6px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    min-height: var(--mnav-h);
+  }
+  .mobile-nav button .ico { font-size: 17px; line-height: 1; }
+  .mobile-nav button:hover { background: transparent; color: var(--fg); }
+  .mobile-nav button.active { color: var(--acc); border-top-color: var(--acc); background: rgba(61, 139, 253, .08); }
+
+  /* 3D 뷰 오버레이 충돌 방지 */
+  .view-hud, main.chat-open .view-hud {
+    top: 6px;
+    bottom: auto;
+    left: 6px;
+    right: 6px;
+    transform: none;
+    max-width: calc(100% - 12px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: flex-start;
+    padding: 3px 4px;
+    gap: 2px;
+  }
+  .view-hud::-webkit-scrollbar { display: none; }
+  .view-hud button { padding: 4px 6px; font-size: 11px; flex: none; min-height: 28px; }
+  .overlay { font-size: 9.5px; line-height: 1.28; padding: 4px 6px; max-width: calc(50% - 10px); overflow: hidden; text-overflow: ellipsis; }
+  .tl { top: 48px; left: 6px; }
+  .tr { top: 48px; right: 6px; }
+  .tc {
+    top: auto;
+    bottom: 62px;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: none;
+    font-size: 11px;
+  }
+  .conn-banner { top: 50px; max-width: calc(100% - 20px); font-size: 11px; text-align: center; }
+  .path-rec {
+    top: 96px;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    flex-wrap: wrap;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+  }
+  .camviews {
+    right: 6px;
+    bottom: 58px;
+    max-width: calc(100% - 12px);
+  }
+  .camframe { width: min(168px, 45vw); }
+  .camframe.big { width: calc(100vw - 16px); }
+  .dtbar { bottom: 8px; left: 6px; right: 6px; transform: none; max-width: none; }
+  .dtbar .dt-main { padding: 8px 16px; font-size: 12.5px; }
+  .dtbar .dt-tools { max-width: 100%; padding: 6px; gap: 5px; }
+  .dtbar .dt-tools button, .dtbar .dt-tools select { min-height: 34px; padding: 4px 8px; font-size: 11.5px; }
+  .dtbar .dt-status { font-size: 11px; }
+
+  /* 조작 패널: 터치 친화적 크기 */
+  h3 { flex-wrap: wrap; gap: 4px 8px; }
+  .tabs button { padding: 11px 10px; font-size: 12.5px; flex: 0 0 auto; }
+  .tab { padding: 10px 12px 24px; -webkit-overflow-scrolling: touch; }
+  .tab button, .seg button, .fbtns button, .prog-ctl button { min-height: 36px; }
+  .seg.small button { min-height: 30px; padding: 4px 9px; }
+  .jog { grid-template-columns: 44px 48px 1fr 48px; gap: 6px; }
+  .jog button { min-height: 44px; font-size: 16px; }
+  .jog .v { padding: 6px 4px; font-size: 12px; }
+  .io { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .io div { height: 36px; padding: 4px 6px; align-items: center; font-size: 11.5px; }
+  .io div .ed { top: 50%; transform: translateY(-50%); right: 3px; font-size: 12px; padding: 3px 4px; line-height: 1; }
+  .aio-grid { grid-template-columns: 1fr; }
+  .aio-cell { padding: 6px 8px; }
+  .aio-cell input { min-height: 32px; font-size: 13px; }
+  #sysBody { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .sys-tbl { min-width: 340px; }
+  .lamp { width: 22px; height: 22px; }
+  .lamp.sm { width: 26px; height: 24px; line-height: 22px; }
+
+  /* 코드 · 실행 컨트롤 패널 */
+  .prog-head { padding: 6px 8px; gap: 6px; }
+  .files { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .files::-webkit-scrollbar { display: none; }
+  .files button { flex: none; min-height: 32px; padding: 4px 10px; }
+  .fbtns { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .fbtns::-webkit-scrollbar { display: none; }
+  .fbtns button { flex: none; }
+  .editor { font-size: 13px; line-height: 20px; }
+  .editor .gutter { width: 40px; padding-right: 6px; }
+  .prog-ctl {
+    padding: 6px 8px;
+    gap: 5px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    align-items: center;
+  }
+  .prog-ctl::-webkit-scrollbar { display: none; }
+  .prog-ctl button { flex: none; padding: 6px 10px; font-size: 12px; }
+  .prog-ctl .speed { flex: none; margin-left: 0; }
+  .cycle { padding: 6px 8px; }
+
+  /* 하단 로그 / 타임라인 / 변수 / 트래픽 패널 */
+  .loghead { padding: 6px 8px; gap: 6px; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .loghead .ftabs button { padding: 6px 10px; min-height: 32px; }
+  .loghead > button { min-height: 32px; padding: 4px 10px; }
+  .loghead .logopts { flex: none; gap: 8px; }
+  .tlbar { padding: 6px 8px; gap: 6px; -webkit-overflow-scrolling: touch; }
+  .tlbar select, .tlbar input[type=text], .tlbar button { min-height: 32px; }
+  #log { padding: 6px 8px; font-size: 11.5px; -webkit-overflow-scrolling: touch; }
+  #log .src { width: 54px; }
+  #varTable, #trafficTable { -webkit-overflow-scrolling: touch; }
+  #varTable table, #trafficTable table { min-width: 480px; }
+
+  /* AI 채팅 */
+  .chat-form { padding: 8px; }
+  .chat-form textarea { font-size: 16px; min-height: 48px; }
+  .chat-btns .hint { display: none; }
+  .chat-btns button { min-height: 36px; padding: 6px 14px; margin-left: auto; }
+  .chat-btns #chatStop { margin-left: 0; }
+
+  /* 다이얼로그 & 토스트 */
+  #projDlg, #aboutDlg, #keysDlg {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: 90dvh;
+    overflow-y: auto;
+  }
+  .plist .pi { flex-wrap: wrap; }
+  #toast {
+    bottom: calc(var(--mnav-h) + env(safe-area-inset-bottom) + 12px);
+    max-width: calc(100vw - 20px);
+    font-size: 12px;
+  }
+
+  /* 폼 입력 iOS 자동 확대 방지 */
+  input[type=text], input[type=number], select { font-size: 16px; }
+  .hsel select, .prog-ctl select, .tlbar select, .tlbar input[type=text], .io-filter input[type=text], .loghead .log-q { font-size: 13px; }
+}
+
+@media (max-width: 520px) {
+  .io { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hsel { gap: 4px; }
+}
+
+@media (max-width: 960px) and (max-height: 500px) {
+  :root { --mnav-h: 44px; }
+  header { flex-wrap: nowrap; padding: 4px 8px; overflow-x: auto; gap: 6px; }
+  .brand { margin-right: 0; }
+  .hstat { order: 2; flex: none; overflow: visible; }
+  #btnProject, #btnChat, #btnUpdate, #btnTheme, #btnAbout { order: 3; }
+  .estop { order: 4; height: 30px; }
+  .hsel { order: 5; flex: 0 1 250px; }
+  .mobile-nav button { flex-direction: row; gap: 5px; font-size: 11.5px; }
+  .mobile-nav button .ico { font-size: 14px; }
+  .view-hud button { padding: 3px 6px; min-height: 24px; }
+  .overlay.tl, .overlay.tr { top: 46px; }
+}
+
+/* 중간 폭 데스크톱 (961~1440px): 상단 좌표/상태 오버레이와 #viewHud 겹침 방지 */
+@media (min-width: 961px) and (max-width: 1440px) {
+  .view-hud { top: auto; bottom: 52px; }
+}

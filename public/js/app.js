@@ -120,8 +120,12 @@ function applyChatVisibility() {
   const serverOff = app.aiEnabled === false;
   const hidden = serverOff || prefHide;
   $('#btnChat')?.classList.toggle('hidden', hidden);
+  $('#mnavChat')?.classList.toggle('hidden', hidden);
   $('#chat')?.classList.toggle('hidden', hidden);
-  if (hidden) document.querySelector('main')?.classList.remove('chat-open');
+  if (hidden) {
+    document.querySelector('main')?.classList.remove('chat-open');
+    if (document.body.dataset.mpane === 'chat') setMobilePane('view');
+  }
   const chk = $('#chkHideChat');
   if (chk) { chk.checked = hidden; chk.disabled = serverOff; }
 }
@@ -533,6 +537,7 @@ function bindJog(btn) {
   btn.addEventListener('pointerup', stopJog);
   btn.addEventListener('pointerleave', stopJog);
   btn.addEventListener('pointercancel', stopJog);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 window.addEventListener('blur', stopJog);
 $('#jogSp').oninput = (e) => setText($('#jogSpVal'), `${e.target.value}%`);
@@ -1262,11 +1267,46 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   }
 }));
 
+// ---------------------------------------------------------------- 모바일 하단 패널 전환
+function setMobilePane(pane) {
+  const valid = ['view', 'left', 'right', 'foot', 'chat'];
+  if (!valid.includes(pane)) pane = 'view';
+  document.body.dataset.mpane = pane;
+  $$('#mobileNav button').forEach((b) => {
+    const active = b.dataset.mpane === pane;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  $('#btnChat')?.classList.toggle('active', pane === 'chat' || document.querySelector('main')?.classList.contains('chat-open'));
+  if (pane === 'view') {
+    requestAnimationFrame(() => view.resize());
+  } else if (pane === 'right') {
+    requestAnimationFrame(() => { editor.syncScroll(); editor.render(); });
+  } else if (pane === 'left' && app.st) {
+    const actTab = $('#left .tab.active')?.id;
+    if (actTab === 'tIO') renderIO(app.st);
+    else if (actTab === 'tSys') renderSysioPanel(app.st);
+    else if (actTab === 'tCell') renderCellPanel(app.st);
+    else if (actTab === 'tFault') renderFaultPanel(app.st);
+    else if (actTab === 'tJog') { const m = app.robots.find((r) => r.id === app.robotId); if (m) renderPose(app.st, m); }
+  }
+}
+$$('#mobileNav button').forEach((b) => (b.onclick = () => {
+  const pane = b.dataset.mpane;
+  const main = document.querySelector('main');
+  if (pane === 'chat' && main) main.classList.add('chat-open');
+  else if (window.matchMedia('(max-width: 960px)').matches && main) main.classList.remove('chat-open');
+  setMobilePane(pane);
+}));
+setMobilePane('view');
+
 // ---------------------------------------------------------------- 테마 & 단축키 창 & 패널 리사이즈
 function applyTheme(theme) {
   const light = theme === 'light';
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   $('#btnTheme').textContent = light ? '☾' : '☀';
+  const tc = document.querySelector('meta[name="theme-color"]');
+  if (tc) tc.setAttribute('content', light ? '#e4e8ee' : '#101317');
   view.setTheme(light);
   try { localStorage.setItem('uiTheme', light ? 'light' : 'dark'); } catch {}
 }

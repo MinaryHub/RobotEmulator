@@ -2,7 +2,8 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101317">
   <title>Robot Emulator</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -425,6 +426,14 @@
       <div id="trafficTable"></div>
     </div>
   </footer>
+
+  <nav id="mobileNav" class="mobile-nav" aria-label="모바일 패널 전환">
+    <button type="button" data-mpane="view" class="active"><span class="ico" aria-hidden="true">🧊</span><span>3D</span></button>
+    <button type="button" data-mpane="left"><span class="ico" aria-hidden="true">🕹</span><span>조작</span></button>
+    <button type="button" data-mpane="right"><span class="ico" aria-hidden="true">📝</span><span>코드</span></button>
+    <button type="button" data-mpane="foot"><span class="ico" aria-hidden="true">📋</span><span>로그</span></button>
+    <button type="button" data-mpane="chat" id="mnavChat"><span class="ico" aria-hidden="true">✦</span><span>AI</span></button>
+  </nav>
 
   <dialog id="projDlg">
     <form method="dialog" class="projdlg">

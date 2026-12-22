@@ -331,6 +331,9 @@ export const EN = {
     'AI 채팅 패널 숨기기 (폐쇄망 모드)': 'Hide AI chat panel (Air-gapped mode)',
     '폐쇄망 현장 환경에서 Claude AI 채팅 버튼·패널을 숨깁니다': 'Hide Claude AI chat button and panel for offline/air-gapped factory PCs',
     '직접교시 이동 · 회전 · 좌표계 · 스냅 · 면 정렬': 'Direct teach move · rotate · space · snap · align face',
+    '모바일 패널 전환': 'Switch mobile panel',
+    '조작': 'Control',
+    '코드': 'Code',
   },
   patterns: [
     ['최대 {0} kg (정격 {1} kg)', 'max {0} kg (rated {1} kg)'],
