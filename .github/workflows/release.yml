@@ -52,14 +52,23 @@ jobs:
       - name: Verify release exists
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           VER=$(node -p "require('./package.json').version")
           TAG="v${VER}"
           echo "TARGET_TAG=${TAG}" >> "$GITHUB_ENV"
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then echo "HAS_ANDROID_KEYSTORE=true" >> "$GITHUB_ENV"; fi
           gh release view "$TAG" --json tagName >/dev/null
 
       - name: Build desktop portable packages
         run: npm run package:desktop
+
+      - name: Setup Java 17 (for Android Gradle)
+        if: inputs.include_android == true || env.HAS_ANDROID_KEYSTORE == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - name: Setup Android SDK/NDK & build APK (optional)
         env:
