@@ -395,6 +395,11 @@ function renderPose(st, model) {
   const fr = st.frames;
   const frTag = fr && (fr.activeTool > 0 || fr.activeUser > 0) ? `\nT#${fr.activeTool} · U#${fr.activeUser}` : '';
   setText($('#ovPose'), `${vd.name} ${model.name}\n${jointsTxt}\n────────────────\n${poseTxt}\n그리퍼 ${(st.grip.pos * 100).toFixed(0)}% ${st.grip.holding ? '· ' + st.grip.holding : ''}${frTag}`);
+  const ovEl = $('#ovPose');
+  if (ovEl) {
+    const sum = `${pn[0]} ${f2(st.tcp[0], 0)} · ${pn[1]} ${f2(st.tcp[1], 0)} · ${pn[2]} ${f2(st.tcp[2], 0)} ${ovEl.classList.contains('pose-collapsed') ? '▾' : '▴'}`;
+    if (ovEl.dataset.summary !== sum) ovEl.dataset.summary = sum;
+  }
   if ($('#tJog').classList.contains('active')) {
     setText($('#posView'), `${jointsTxt}\n\n${poseTxt}`);
     st.joints.forEach((v, i) => {
@@ -1299,6 +1304,18 @@ $$('#mobileNav button').forEach((b) => (b.onclick = () => {
   setMobilePane(pane);
 }));
 setMobilePane('view');
+const ovPoseEl = $('#ovPose');
+if (ovPoseEl) {
+  ovPoseEl.classList.add('pose-collapsed');
+  ovPoseEl.addEventListener('click', () => {
+    if (!window.matchMedia('(max-width: 960px)').matches) return;
+    ovPoseEl.classList.toggle('pose-collapsed');
+    if (app.st) {
+      const m = app.robots.find((r) => r.id === app.robotId);
+      if (m) renderPose(app.st, m);
+    }
+  });
+}
 
 // ---------------------------------------------------------------- 테마 & 단축키 창 & 패널 리사이즈
 function applyTheme(theme) {

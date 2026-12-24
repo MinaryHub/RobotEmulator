@@ -3,7 +3,9 @@ package com.minaryhub.robotemulator;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -11,6 +13,9 @@ import android.system.Os;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -62,11 +67,41 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
 
     @Override
+    @SuppressWarnings("deprecation")
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Window win = getWindow();
+        if (win != null) {
+            if (Build.VERSION.SDK_INT < 35) {
+                win.setStatusBarColor(Color.rgb(0x10, 0x13, 0x17));
+                win.setNavigationBarColor(Color.rgb(0x10, 0x13, 0x17));
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController wc = win.getInsetsController();
+                if (wc != null) {
+                    wc.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                }
+            }
+        }
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(0x15, 0x18, 0x1c));
+        root.setBackgroundColor(Color.rgb(0x10, 0x13, 0x17));
+        // Android 15+ edge-to-edge 및 소프트 키보드(IME) 영역 회피
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            } else {
+                v.setPadding(
+                    insets.getSystemWindowInsetLeft(),
+                    insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),
+                    insets.getSystemWindowInsetBottom()
+                );
+            }
+            return insets;
+        });
         web = new WebView(this);
+        web.setBackgroundColor(Color.rgb(0x15, 0x18, 0x1c));
         web.setVisibility(View.INVISIBLE);
         status = new TextView(this);
         status.setTextColor(Color.rgb(0xe3, 0xe7, 0xec));
@@ -77,6 +112,7 @@ public class MainActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         root.addView(status, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+        root.requestApplyInsets();
         setupWebView();
 
         if (!nodeStarted) {
@@ -95,9 +131,12 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setUseWideViewPort(true);
-        s.setLoadWithOverviewMode(true);
-        s.setBuiltInZoomControls(true);
+        s.setLoadWithOverviewMode(false);
+        // 3D 뷰(OrbitControls) 두 손가락 줌과 충돌하지 않도록 WebView 자체 페이지 줌 비활성
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
+        s.setTextZoom(100);
         web.setWebViewClient(new WebViewClient() {
             // 에뮬레이터 화면은 WebView 안에서, 외부 링크(GitHub 이슈·후원 등)는 브라우저로
             @Override
