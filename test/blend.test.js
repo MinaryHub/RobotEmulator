@@ -62,12 +62,16 @@ ok(Math.abs(tHold - tZone) < 0.35, `HOLD 시간 제외 (${tHold.toFixed(2)}s ≈
 
 // 4) 각 제조사 예제가 블렌딩 상태에서도 정상 완료 + 사이클 기록
 for (const id of ['yaskawa-gp7', 'kawasaki-rs007n', 'hyundai-hh7', 'abb-irb1200', 'kuka-kr6-r900', 'doosan-m1013', 'ur-ur5e']) {
-  const c = new Controller();
+  // 시뮬레이션 시간만 진행 (실시간 실행은 lang.*.test.js 가 확인) — 예제 7개를 실제 시간으로 기다리면 2분 넘게 걸림
+  const c = new Controller({ realtime: false });
   c.setRobot(id); c.setServo(true);
   const before = c.objects.map((o) => o.pose.p.join());
-  const st = await (async () => { await c.start(); while (c.vm.status === 'running' || !c.motionIdle) await sleep(30); await sleep(50); return c.cycleStats.last; })();
+  await c.start();
+  for (let i = 0; i < 20000 && (c.vm.status === 'running' || c.vm._finishing || !c.motionIdle); i++) await c.stepVirtual();
+  const st = c.cycleStats.last;
   const moved = c.objects.filter((o, i) => o.pose.p.join() !== before[i]).length;
   ok(c.vm.status === 'done' && !c.alarms.length && moved === 4 && st?.total > 0, `${id}: 예제 완료, 공작물 ${moved}/4, 사이클 ${st?.total}s ${c.alarms.map((a) => a.msg).join()}`);
+  c.close();
 }
 clearInterval(tick);
 console.log(fail ? `\n실패 ${fail}건` : '\n모두 통과');

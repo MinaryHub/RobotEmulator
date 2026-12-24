@@ -112,6 +112,13 @@ export class RobotView {
     this.trail.layers.set(HELPER_LAYER);
     this.world.add(this.trail);
 
+    // 사전 검증 경로 (verifyPanel.js): 정상 = 초록, 간섭 = 빨강, 고른 줄 = 노랑
+    this.preview = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, toneMapped: false }));
+    this.preview.frustumCulled = false;
+    this.preview.visible = false;
+    this.preview.layers.set(HELPER_LAYER);
+    this.world.add(this.preview);
+
     // 용접 토치 아크 글로우 + 용접 비드(Bead) 누적 궤적
     this.weldArcGroup = new THREE.Group();
     const arcOuter = new THREE.Mesh(new THREE.SphereGeometry(15, 14, 10), new THREE.MeshBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: 0.72, depthWrite: false }));
@@ -502,6 +509,28 @@ export class RobotView {
     this.envelope = new THREE.Points(g, new THREE.PointsMaterial({ size: Math.max(4, m.reach * 0.006), vertexColors: true, transparent: true, opacity: 0.35, depthWrite: false }));
     this.envelope.layers.set(HELPER_LAYER);
     this.world.add(this.envelope);
+    this.markDirty(false);
+  }
+
+  // path: { pts:[[x,y,z]…] (월드 mm), segs:[[시작 점, 파일, 줄, 간섭]…] } | null, sel: { file, line } 강조할 줄
+  setPreviewPath(path, sel = null) {
+    const n = path ? path.pts.length - 1 : 0;
+    this.preview.visible = n > 0;
+    if (n > 0) {
+      const pos = new Float32Array(n * 6), col = new Float32Array(n * 6);
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        while (k + 1 < path.segs.length && path.segs[k + 1][0] <= i) k++;
+        const [, file, line, hit] = path.segs[k];
+        const c = sel && sel.line === line && sel.file === file ? [1, 0.85, 0.1] : hit ? [1, 0.25, 0.25] : [0.25, 0.9, 0.5];
+        pos.set(path.pts[i], i * 6); pos.set(path.pts[i + 1], i * 6 + 3);
+        col.set(c, i * 6); col.set(c, i * 6 + 3);
+      }
+      this.preview.geometry.dispose();
+      const g = this.preview.geometry = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    }
     this.markDirty(false);
   }
 

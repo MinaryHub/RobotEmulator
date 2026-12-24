@@ -21,6 +21,7 @@ async function runToEnd(ctrl, timeoutSec = 40) {
 function makeCtrl(robot) {
   const c = new Controller();
   c.setRobot(robot);
+  c.setMode('PLAY');   // 자동 운전 조건 (TEACH 는 TCP 250 mm/s 로 감속되어 오래 걸림)
   c.setServo(true);
   c.setOverride(100);
   return c;

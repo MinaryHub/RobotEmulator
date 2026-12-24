@@ -8,6 +8,93 @@ import path from 'node:path';
 const VERSION = 1;
 const SAFE = /^[\w가-힣\-. ()]{1,80}$/;
 
+// 컨트롤러 상태 → 프로젝트 객체 (저장·내보내기, 사전 검증용 복제가 함께 사용)
+export function serializeState(c, name = 'untitled') {
+  const vendors = { ...(c.vendorStore || {}) };
+  vendors[c.vendor] = { files: Object.fromEntries(c.files), main: c.main, regs: [...c.regs], ioNames: c.ioNames, exampleSig: c._exampleSig };
+  return {
+    format: 'robot-emulator-project', version: VERSION, name, savedAt: new Date().toISOString(),
+    robotId: c.robot.id,
+    gripper: c.gripper.custom ? { custom: { ...c.gripper } } : { id: c.gripper.id },
+    gripperIO: { ...c.gripperIO },
+    settings: { override: c.override, accelScale: c.accelScale, payload: c.payload ? { mass: c.payload.mass, cog: [...(c.payload.cog || [0, 0, 0])] } : null, timeScale: c.timeScale, lockTimeScaleOnExt: c.lockTimeScaleOnExt, interlock: c.interlock, requireEnable: c.safety.requireEnable, fenceStop: c.safety.fenceStop, teachSpeedLimit: c.safety.teachSpeedLimit, pathRecovery: c.safety.pathRecovery, mode: c.mode, blendEnabled: c.blendEnabled, collisionMode: c.collisionMode, autoResetScene: c.autoResetScene },
+    frames: c.frames ? { activeTool: c.frames.activeTool, activeUser: c.frames.activeUser, tools: c.frames.tools.map((x) => ({ ...x, pose: [...x.pose] })), users: c.frames.users.map((x) => ({ ...x, pose: [...x.pose] })) } : null,
+    ioGroups: (c.ioGroups || []).map((g) => ({ ...g })),
+    aio: c.aio ? { ai: c.aio.ai.slice(1), ao: c.aio.ao.slice(1), config: c.aioConfig } : null,
+    zones: (c.zones || []).map((z) => ({ ...z, p: [...z.p], size: [...z.size] })),
+    breakpoints: [...(c.breakpoints || [])],
+    sysio: c.sysio.serialize(),
+    ioLabels: c.ioLabels,
+    vendors,
+    cell: c.cell?.getLayout ? c.cell.getLayout() : null,
+    cameras: c.cameras.map((x) => ({ ...x })),
+  };
+}
+
+// 프로젝트 객체 → 컨트롤러에 적용
+export function applyState(c, p) {
+  if (p?.format !== 'robot-emulator-project') throw new Error('프로젝트 파일 형식이 아닙니다');
+  // 묶인 3D 모델을 먼저 저장 (레이아웃 적용 시 간섭 메시를 바로 읽도록). 손상된 모델이 있으면 프로젝트는 적용하지 않음
+  const bundled = Object.entries(p.assets || {}), fresh = [];
+  if (bundled.length) {
+    if (!c.assets) throw new Error('이 서버는 3D 모델 저장소가 없어 묶인 모델을 가져올 수 없습니다');
+    for (const [id, rec] of bundled) { if (!c.assets.has(id)) { c.assets.unpack(id, rec); fresh.push(id); } c.cell?._missing?.delete(id); }
+    c.log('system', `프로젝트에 묶인 3D 모델 ${bundled.length}개 확인`);
+  }
+  c.stopProgram();
+  // 다른 제조사 저장분을 먼저 넣고, 대상 로봇의 제조사는 setRobot 이 복원
+  c.vendorStore = {};
+  for (const [v, s] of Object.entries(p.vendors || {})) c.vendorStore[v] = s;
+  const target = p.robotId;
+  // setRobot 은 제조사가 바뀔 때만 vendorStore 에서 복원하므로, 같은 제조사면 직접 적용
+  const sameVendor = c.robot && target.split('-')[0] === c.vendor;
+  if (p.gripper?.custom) c.setCustomGripper(p.gripper.custom); else c.setGripper(p.gripper?.id ?? 'robotiq-2f85');
+  c.setRobot(target);
+  // setRobot 이 현재(이전) 제조사 파일을 보관함에 넣으므로, 보관함은 프로젝트 내용으로 다시 맞춤
+  c.vendorStore = { ...(p.vendors || {}) };
+  delete c.vendorStore[c.vendor];
+  if (sameVendor) {
+    const s = p.vendors?.[c.vendor];
+    if (s) {
+      c.regs = new Map(s.regs ?? []);
+      c.ioNames = s.ioNames ?? { do: {}, di: {} };
+      c._exampleSig = s.exampleSig;
+      c.main = s.main;
+      c.loadFiles(s.files || {}, true);
+    }
+  }
+  Object.assign(c.gripperIO, p.gripperIO || {});
+  const st = p.settings || {};
+  if (st.override) c.setOverride(st.override);
+  if (st.accelScale !== undefined) c.setAccelScale?.(st.accelScale);
+  if (st.payload && Number.isFinite(Number(st.payload.mass))) c.setPayload?.(st.payload.mass, st.payload.cog);
+  if (st.lockTimeScaleOnExt !== undefined) c.lockTimeScaleOnExt = !!st.lockTimeScaleOnExt;
+  if (st.timeScale) c.setTimeScale(st.timeScale);
+  if (st.interlock !== undefined || st.requireEnable !== undefined || st.fenceStop || st.teachSpeedLimit !== undefined || st.pathRecovery) {
+    c.setSafetyOptions({ interlock: st.interlock, requireEnable: st.requireEnable, fenceStop: st.fenceStop, teachSpeedLimit: st.teachSpeedLimit, pathRecovery: st.pathRecovery });
+  }
+  if (c.setFramesData) c.setFramesData(p.frames || null);
+  if (Array.isArray(p.ioGroups) && c.setIoGroups) c.setIoGroups(p.ioGroups);
+  if (p.aio && c.aio) {
+    if (Array.isArray(p.aio.ai)) p.aio.ai.forEach((v, i) => { if (i < 16 && Number.isFinite(Number(v))) c.aio.ai[i + 1] = Number(v); });
+    if (Array.isArray(p.aio.ao)) p.aio.ao.forEach((v, i) => { if (i < 16 && Number.isFinite(Number(v))) c.aio.ao[i + 1] = Number(v); });
+    c.aioConfig = p.aio.config && typeof p.aio.config === 'object' ? { ai: { ...(p.aio.config.ai || {}) }, ao: { ...(p.aio.config.ao || {}) } } : { ai: {}, ao: {} };
+  }
+  if (c.setZones) c.setZones(p.zones || []);
+  c.setIoLabels(p.ioLabels || {});
+  c.sysio.configure(p.sysio ? { ...p.sysio } : { enabled: false });
+  if (st.mode) c.setMode(st.mode);
+  if (st.blendEnabled !== undefined) c.blendEnabled = !!st.blendEnabled;
+  if (st.collisionMode) c.setCollisionMode?.(st.collisionMode);
+  if (st.autoResetScene !== undefined) c.autoResetScene = !!st.autoResetScene;
+  c.breakpoints = new Set(p.breakpoints || []);
+  if (p.cell && c.cell?.setLayout) c.cell.setLayout(p.cell);
+  for (const id of fresh) c.cell?.refreshModels?.(id);   // 레이아웃이 같아도 새로 생긴 모델 파일을 화면·간섭에 반영
+  c.setCameras(p.cameras || []);
+  c.log('system', `프로젝트 불러옴: ${p.name ?? '(이름 없음)'}`);
+  c.emitState();
+}
+
 export class ProjectStore {
   constructor(ctrl, dir) {
     this.ctrl = ctrl;
@@ -35,92 +122,11 @@ export class ProjectStore {
     return p;
   }
 
-  _serialize(name) {
-    const c = this.ctrl;
-    const vendors = { ...(c.vendorStore || {}) };
-    vendors[c.vendor] = { files: Object.fromEntries(c.files), main: c.main, regs: [...c.regs], ioNames: c.ioNames, exampleSig: c._exampleSig };
-    return {
-      format: 'robot-emulator-project', version: VERSION, name: name ?? this.current ?? 'untitled', savedAt: new Date().toISOString(),
-      robotId: c.robot.id,
-      gripper: c.gripper.custom ? { custom: { ...c.gripper } } : { id: c.gripper.id },
-      gripperIO: { ...c.gripperIO },
-      settings: { override: c.override, accelScale: c.accelScale, payload: c.payload ? { mass: c.payload.mass, cog: [...(c.payload.cog || [0, 0, 0])] } : null, timeScale: c.timeScale, lockTimeScaleOnExt: c.lockTimeScaleOnExt, interlock: c.interlock, requireEnable: c.safety.requireEnable, fenceStop: c.safety.fenceStop, teachSpeedLimit: c.safety.teachSpeedLimit, pathRecovery: c.safety.pathRecovery, mode: c.mode, blendEnabled: c.blendEnabled, collisionMode: c.collisionMode, autoResetScene: c.autoResetScene },
-      frames: c.frames ? { activeTool: c.frames.activeTool, activeUser: c.frames.activeUser, tools: c.frames.tools.map((x) => ({ ...x, pose: [...x.pose] })), users: c.frames.users.map((x) => ({ ...x, pose: [...x.pose] })) } : null,
-      ioGroups: (c.ioGroups || []).map((g) => ({ ...g })),
-      aio: c.aio ? { ai: c.aio.ai.slice(1), ao: c.aio.ao.slice(1), config: c.aioConfig } : null,
-      zones: (c.zones || []).map((z) => ({ ...z, p: [...z.p], size: [...z.size] })),
-      breakpoints: [...(c.breakpoints || [])],
-      sysio: c.sysio.serialize(),
-      ioLabels: c.ioLabels,
-      vendors,
-      cell: c.cell?.getLayout ? c.cell.getLayout() : null,
-      cameras: c.cameras.map((x) => ({ ...x })),
-    };
-  }
+  _serialize(name) { return serializeState(this.ctrl, name ?? this.current ?? 'untitled'); }
 
   apply(p) {
-    if (p?.format !== 'robot-emulator-project') throw new Error('프로젝트 파일 형식이 아닙니다');
-    const c = this.ctrl;
-    // 묶인 3D 모델을 먼저 저장 (레이아웃 적용 시 간섭 메시를 바로 읽도록). 손상된 모델이 있으면 프로젝트는 적용하지 않음
-    const bundled = Object.entries(p.assets || {}), fresh = [];
-    if (bundled.length) {
-      if (!c.assets) throw new Error('이 서버는 3D 모델 저장소가 없어 묶인 모델을 가져올 수 없습니다');
-      for (const [id, rec] of bundled) { if (!c.assets.has(id)) { c.assets.unpack(id, rec); fresh.push(id); } c.cell?._missing?.delete(id); }
-      c.log('system', `프로젝트에 묶인 3D 모델 ${bundled.length}개 확인`);
-    }
-    c.stopProgram();
-    // 다른 제조사 저장분을 먼저 넣고, 대상 로봇의 제조사는 setRobot 이 복원
-    c.vendorStore = {};
-    for (const [v, s] of Object.entries(p.vendors || {})) c.vendorStore[v] = s;
-    const target = p.robotId;
-    // setRobot 은 제조사가 바뀔 때만 vendorStore 에서 복원하므로, 같은 제조사면 직접 적용
-    const sameVendor = c.robot && target.split('-')[0] === c.vendor;
-    if (p.gripper?.custom) c.setCustomGripper(p.gripper.custom); else c.setGripper(p.gripper?.id ?? 'robotiq-2f85');
-    c.setRobot(target);
-    // setRobot 이 현재(이전) 제조사 파일을 보관함에 넣으므로, 보관함은 프로젝트 내용으로 다시 맞춤
-    c.vendorStore = { ...(p.vendors || {}) };
-    delete c.vendorStore[c.vendor];
-    if (sameVendor) {
-      const s = p.vendors?.[c.vendor];
-      if (s) {
-        c.regs = new Map(s.regs ?? []);
-        c.ioNames = s.ioNames ?? { do: {}, di: {} };
-        c._exampleSig = s.exampleSig;
-        c.main = s.main;
-        c.loadFiles(s.files || {}, true);
-      }
-    }
-    Object.assign(c.gripperIO, p.gripperIO || {});
-    const st = p.settings || {};
-    if (st.override) c.setOverride(st.override);
-    if (st.accelScale !== undefined) c.setAccelScale?.(st.accelScale);
-    if (st.payload && Number.isFinite(Number(st.payload.mass))) c.setPayload?.(st.payload.mass, st.payload.cog);
-    if (st.lockTimeScaleOnExt !== undefined) c.lockTimeScaleOnExt = !!st.lockTimeScaleOnExt;
-    if (st.timeScale) c.setTimeScale(st.timeScale);
-    if (st.interlock !== undefined || st.requireEnable !== undefined || st.fenceStop || st.teachSpeedLimit !== undefined || st.pathRecovery) {
-      c.setSafetyOptions({ interlock: st.interlock, requireEnable: st.requireEnable, fenceStop: st.fenceStop, teachSpeedLimit: st.teachSpeedLimit, pathRecovery: st.pathRecovery });
-    }
-    if (c.setFramesData) c.setFramesData(p.frames || null);
-    if (Array.isArray(p.ioGroups) && c.setIoGroups) c.setIoGroups(p.ioGroups);
-    if (p.aio && c.aio) {
-      if (Array.isArray(p.aio.ai)) p.aio.ai.forEach((v, i) => { if (i < 16 && Number.isFinite(Number(v))) c.aio.ai[i + 1] = Number(v); });
-      if (Array.isArray(p.aio.ao)) p.aio.ao.forEach((v, i) => { if (i < 16 && Number.isFinite(Number(v))) c.aio.ao[i + 1] = Number(v); });
-      c.aioConfig = p.aio.config && typeof p.aio.config === 'object' ? { ai: { ...(p.aio.config.ai || {}) }, ao: { ...(p.aio.config.ao || {}) } } : { ai: {}, ao: {} };
-    }
-    if (c.setZones) c.setZones(p.zones || []);
-    c.setIoLabels(p.ioLabels || {});
-    c.sysio.configure(p.sysio ? { ...p.sysio } : { enabled: false });
-    if (st.mode) c.setMode(st.mode);
-    if (st.blendEnabled !== undefined) c.blendEnabled = !!st.blendEnabled;
-    if (st.collisionMode) c.setCollisionMode?.(st.collisionMode);
-    if (st.autoResetScene !== undefined) c.autoResetScene = !!st.autoResetScene;
-    c.breakpoints = new Set(p.breakpoints || []);
-    if (p.cell && c.cell?.setLayout) c.cell.setLayout(p.cell);
-    for (const id of fresh) c.cell?.refreshModels?.(id);   // 레이아웃이 같아도 새로 생긴 모델 파일을 화면·간섭에 반영
-    c.setCameras(p.cameras || []);
+    applyState(this.ctrl, p);
     this.current = p.name ?? null;
-    c.log('system', `프로젝트 불러옴: ${p.name ?? '(이름 없음)'}`);
-    c.emitState();
   }
 
   // ---------------------------------------------------------------- 파일
@@ -170,7 +176,6 @@ export class ProjectStore {
       const p = this.serialize();
       const sig = this._autosaveSig(p);
       if (sig === this._lastSig) return;
-      this._lastSig = sig;
       this._lastSaveAt = now;
       const data = JSON.stringify(p);
       const target = path.join(this.dir, '_autosave.json');
@@ -179,10 +184,12 @@ export class ProjectStore {
         const tmp = target + '.tmp';
         fs.promises.writeFile(tmp, data)
           .then(() => fs.promises.rename(tmp, target))
+          .then(() => { this._lastSig = sig; })   // 실제로 기록된 뒤에만 '저장됨' 으로 봄 → 실패하면 다음 주기에 다시 저장
           .catch(() => {})
           .finally(() => { this._autosaving = false; });
       } else {
         fs.writeFileSync(target, data);
+        this._lastSig = sig;
       }
     } catch (e) { /* 자동 저장 실패는 무시 (다음 주기에 재시도) */ }
   }

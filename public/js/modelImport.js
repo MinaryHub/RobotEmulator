@@ -3,6 +3,7 @@
 //  - STEP / IGES : occt-import-js (OpenCascade WASM, Web Worker 에서 변환 → UI 멈춤 없음)
 //  - 간섭 메시는 shared/meshcol.js simplifyMesh 로 최대 COL_MAX_TRIS 삼각형으로 줄여 올린다 (표시용 GLB 는 원본 해상도)
 //  - 업로드 형식·저장 위치: server/assets.js
+import { api } from './net.js';
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
@@ -47,7 +48,7 @@ export async function importModelFile(file, onStatus = () => {}) {
     const header = new TextEncoder().encode(JSON.stringify({ name: file.name, format, glbBytes: glb.byteLength, colBytes: col.byteLength, srcTris: tri.count }));
     const pre = new Uint8Array(4);
     new DataView(pre.buffer).setUint32(0, header.length, true);
-    const res = await fetch('/api/assets', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([pre, header, glb, col]) });
+    const res = await fetch(api('/api/assets'), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([pre, header, glb, col]) });
     const out = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
     if (!res.ok || out.error) throw new Error(out.error || `업로드 실패 (HTTP ${res.status})`);
     return out;

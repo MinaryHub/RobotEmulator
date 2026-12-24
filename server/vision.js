@@ -69,6 +69,7 @@ export class VisionEngine {
 
   trigger(camId, { deterministic = false } = {}) {
     const c = this.ctrl;
+    deterministic ||= !!c.sandbox;   // 사전 검증은 측정 노이즈 없이 (같은 프로그램이면 같은 결과)
     const cam = (c.cameras || []).find((x) => x.id === camId);
     if (!cam) return { ok: false, reason: `카메라를 찾을 수 없습니다: ${camId}` };
     const vis = normalizeVision(cam.vision || {});

@@ -2,7 +2,7 @@
 import { Controller } from '../server/controller.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const c = new Controller();
-c.setRobot('yaskawa-gp7'); c.setServo(true);
+c.setRobot('yaskawa-gp7'); c.setMode('PLAY'); c.setServo(true);
 for (let k = 0; k < 2; k++) {
   console.log('run', k, 'objs', c.objects.map((o) => o.pose.p.map((v) => v.toFixed(0)).join(',')).join(' | '));
   await c.start();

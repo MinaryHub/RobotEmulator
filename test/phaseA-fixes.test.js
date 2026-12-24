@@ -377,5 +377,21 @@ await test('14. ProjectStore autosave ignores volatile MB:/RTDE_ regs and thrott
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+await test('15. 자동 저장이 실패하면 내용이 바뀌지 않아도 다시 저장한다', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'emu-proj-'));
+  const c = new Controller();
+  try {
+    const ps = new ProjectStore(c, tmp);
+    const f = path.join(tmp, '_autosave.json');
+    fs.mkdirSync(path.join(f, 'x'), { recursive: true });   // 같은 이름의 폴더가 있어 파일로 바꿀 수 없음
+    const save = async () => { ps._lastSaveAt = 0; ps.saveAutosave({ async: true }); while (ps._autosaving) await new Promise((r) => setTimeout(r, 5)); };
+    await save();
+    assert.ok(fs.statSync(f).isDirectory());
+    fs.rmSync(f, { recursive: true });
+    await save();
+    assert.ok(fs.statSync(f).isFile(), '원인이 사라지면 다음 주기에 저장');
+  } finally { c.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 console.log(`\n결과: ${passed} 통과, ${failed} 실패`);
 process.exit(failed ? 1 : 0);

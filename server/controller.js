@@ -62,8 +62,14 @@ export const TIME_SCALE_MIN = 0.1, TIME_SCALE_MAX = 10;
 
 const MAX_FILES = 256, MAX_FILE_CHARS = 4 * 1024 * 1024, MAX_FILE_NAME = 128;
 export class Controller extends EventEmitter {
-  constructor() {
+  // realtime: false → 실시간 타이머 없이 stepVirtual() 로만 시간이 흐름 (HIL·사전 검증: 실행할 때마다 같은 결과)
+  // sandbox: true  → 이 PC 밖으로 나가는 동작(프로그램의 소켓 통신)을 막음 (사전 검증 — server/dryrun.js)
+  constructor({ realtime = true, sandbox = false } = {}) {
     super();
+    this.realtime = !!realtime;
+    this.sandbox = !!sandbox;
+    this.stepCount = 0;        // _step 호출 횟수 (VM 이 시뮬레이션이 진행됐는지 판단)
+    this.clearanceProbe = null; // (a, b, 거리mm) => void — 간섭 검사 때 부위별 여유 거리 수집 (사전 검증)
     this.setMaxListeners(100);
     this.io = { do: new Array(NIO + 1).fill(false), di: new Array(NIO + 1).fill(false) };
     this.aio = { ai: new Array(NAIO + 1).fill(0), ao: new Array(NAIO + 1).fill(0) };
@@ -132,7 +138,7 @@ export class Controller extends EventEmitter {
     this.lockTimeScaleOnExt = false; // 외부 통신/REMOTE 연동 시 ×1 배속 강제 잠금
     this._waiters = [];        // 시뮬레이션 시계 기준 대기/조건/타이머 (서브스텝마다 평가)
     this._ticking = false;
-    this._timer = setInterval(() => this.tick(), TICK_MS);
+    this._timer = this.realtime ? setInterval(() => this.tick(), TICK_MS) : null;
   }
 
   _bumpRev(key) { if (this._rev && key in this._rev) this._rev[key]++; }
@@ -851,6 +857,7 @@ export class Controller extends EventEmitter {
         return;
       }
       const obj = this.findGraspable();
+      this.emit('grasp', { ok: !!obj, id: obj?.id ?? null });
       if (obj) {
         const tcp = fkTcp(this.robot, this.joints, this.gripperTcp, null);
         this.grip.holding = obj;
@@ -975,17 +982,8 @@ export class Controller extends EventEmitter {
         if (cmd.target?.cfgStrict && cmd.target?.cfgFilter && cmd.target.cfgFilter(jEnd) > 0) {
           throw new MotionError('CONFIG', `목표 관절 자세(Configuration)가 지정된 설정과 일치하지 않습니다`);
         }
-        seg = planJoint(this.robot, j0, jEnd, frac, planOpts);
-        // ISO 10218-1 T1(TEACH) TCP 250 mm/s 상한: 관절 이동도 평균 TCP 속도가 250 mm/s를 넘지 않도록 감속
-        if (Number.isFinite(teachCap) && seg.duration > 1e-4) {
-          const p0 = fkTcp(this.robot, j0, tool, null).p;
-          const p1 = fkTcp(this.robot, jEnd, tool, null).p;
-          const dist = norm(sub(p1, p0));
-          const avgTcp = dist / seg.duration;
-          if (avgTcp > teachCap) {
-            seg = planJoint(this.robot, j0, jEnd, Math.max(0.01, frac * (teachCap / avgTcp)), planOpts);
-          }
-        }
+        // ISO 10218-1 T1(TEACH): 관절 이동도 이동 중 TCP 속도가 250 mm/s 를 넘지 않게 감속
+        seg = planJoint(this.robot, j0, jEnd, frac, { ...planOpts, tcpCap: teachCap, tool });
       } else if (cmd.kind === 'L') {
         const reqTcp = sp.tcp ?? (sp.frac ?? 0.1) * this.robot.tcpMaxSpeed;
         seg = planLinear(this.robot, j0, toPose(cmd.target), { tcp: Math.min(reqTcp, teachCap), rot: sp.rot }, tool, base, { ...planOpts, cfgFilter: cmd.target?.cfgFilter });
@@ -1323,8 +1321,16 @@ export class Controller extends EventEmitter {
     run();
   }
 
+  // 비실시간(realtime: false) 진행: dt 초만큼 시뮬레이션한 뒤 VM 이 다음 명령을 넣을 수 있게 한 번 양보
+  async stepVirtual(dt = SUB_MAX_S) {
+    const moved = this._step(dt);
+    await new Promise((r) => setImmediate(r));
+    return moved;
+  }
+
   // 시뮬레이션 dt(초) 만큼 진행. 상태가 바뀌었으면 true
   _step(dt) {
+    this.stepCount++;
     if (!this.held) this.simMs += dt * 1000;
     let moved = false;
     // HOLD 중 원경로 복귀 이동 (동결된 프로그램 세그먼트는 그대로 유지)
@@ -1423,7 +1429,16 @@ export class Controller extends EventEmitter {
     const sp = Math.max(0.01, Math.min(1, j.speed ?? 0.1)) * this.override / 100;
     if (j.type === 'joint') {
       const nj = [...this.joints];
-      nj[j.axis] += j.dir * r.maxSpeed[j.axis] * sp * dt;
+      let d = j.dir * r.maxSpeed[j.axis] * sp * dt;
+      // TEACH: 관절 조그도 TCP 250 mm/s 를 넘지 않게 (팔을 뻗은 자세에서 1축 조그 등)
+      if (this.mode === 'TEACH' && this.safety.teachSpeedLimit && dt > 0) {
+        const tool = this.tool, p0 = fkTcp(r, this.joints, tool, null).p;
+        nj[j.axis] += d;
+        const v = norm(sub(fkTcp(r, nj, tool, null).p, p0)) / dt;
+        if (v > TEACH_TCP_MAX) d *= TEACH_TCP_MAX / v;
+        nj[j.axis] = this.joints[j.axis];
+      }
+      nj[j.axis] += d;
       const [lo, hi] = r.limits[j.axis];
       if (!Number.isFinite(nj[j.axis]) || nj[j.axis] < lo || nj[j.axis] > hi) { this.jog = null; this.log('system', `조그: 축${j.axis + 1} 소프트리밋`); return; }
       this.joints = nj;
@@ -1442,7 +1457,7 @@ export class Controller extends EventEmitter {
   checkCollisionNow() {
     if (this.collisionMode === 'off') { if (this.collision.hit) this.collision = { hit: false, pairs: [] }; return; }
     const heldObj = this.grip?.holding || null;
-    const r = checkCollision(this.robot, this.joints, this.gripper, this.scene, this.objects, { ignoreObjects: heldObj ? [heldObj.id] : [], heldObject: heldObj, obstacles: this.cell.obstacles() });
+    const r = checkCollision(this.robot, this.joints, this.gripper, this.scene, this.objects, { ignoreObjects: heldObj ? [heldObj.id] : [], heldObject: heldObj, obstacles: this.cell.obstacles(), probe: this.clearanceProbe });
     const was = this.collision.hit;
     this.collision = { hit: r.hit, pairs: r.pairs.map((p) => ({ a: p.a, b: p.b, type: p.type })) };
     if (r.hit && !was) {
@@ -1565,6 +1580,7 @@ export class Controller extends EventEmitter {
     this.held = false;
     this.holdAnchor = null;
     this._recoverSeg = null;
+    this.startJoints = [...this.joints];   // 실행 중에 사전 검증을 하면 이 자세에서 시작
     const ppCustom = !!this.vm._ppCustom;
     if (this.autoResetScene && !step && !ppCustom) {
       // 중간 정지로 공작물을 쥔 채 남아 있으면 그리퍼를 열고 셀을 초기 배치로

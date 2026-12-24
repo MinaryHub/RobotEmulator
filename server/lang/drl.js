@@ -22,7 +22,7 @@
 //        *_socket_write(sock, data) → 0/-1, *_socket_read(sock, length=-1, timeout=-1) → (res, data), *_socket_close(sock)
 //        res: 받은 바이트 수, -1 연결 끊김, -3 타임아웃. 프로그램이 끝나면 열린 소켓은 모두 닫힌다.
 import net from 'node:net';
-import { CompileError, RuntimeErr } from './common.js';
+import { CompileError, RuntimeErr, sandboxNetError } from './common.js';
 import { toVendorPose, fromVendorPose, frameFromXYZRPY } from '../../shared/poseformat.js';
 import { ikNearest, tcpToFlange, fkTcp } from '../../shared/kinematics.js';
 import { poseMul, mul3, add, sub, norm } from '../../shared/math.js';
@@ -921,6 +921,7 @@ function attach(vm, st, sock) {
   sock.on('error', () => { st.closed = true; });
 }
 async function serverOpen(vm, port) {
+  if (vm.ctrl.sandbox) throw sandboxNetError('server_socket_open');
   const st = { id: ++sockSeq, buf: Buffer.alloc(0), closed: true, sock: null, server: null, error: null };
   const server = net.createServer((s) => {
     if (st.sock && !st.closed) { s.destroy(); return; }   // 한 번에 클라이언트 하나
@@ -940,6 +941,7 @@ async function serverOpen(vm, port) {
   return h;
 }
 async function clientOpen(vm, ip, port) {
+  if (vm.ctrl.sandbox) throw sandboxNetError('client_socket_open');
   const st = { id: ++sockSeq, buf: Buffer.alloc(0), closed: true, sock: null, server: null };
   const h = track(vm, st);
   for (let tries = 0; ; tries++) {

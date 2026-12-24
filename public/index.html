@@ -318,6 +318,7 @@
           <button id="btnNew" title="새 파일">＋</button>
           <button id="btnOpen" title="파일 열기">열기</button>
           <button id="btnSave" title="저장 + 컴파일 (Ctrl+S)">저장</button>
+          <button id="btnVerify" class="go" title="로봇을 움직이지 않고 끝까지 미리 돌려 간섭·도달 불가·사이클 타임 확인 (Ctrl+Shift+Enter)">✓ 검증</button>
           <button id="btnFind" title="찾기 (Ctrl+F)">🔍</button>
           <button id="btnDownload" title="다운로드">⭳</button>
           <button id="btnMain" title="메인 프로그램으로 지정">메인</button>
@@ -369,6 +370,7 @@
         <button data-p="pTl">신호 타임라인</button>
         <button data-p="pVar">변수</button>
         <button data-p="pTraffic">통신 모니터</button>
+        <button data-p="pVerify">사전 검증</button>
       </div>
       <span class="logopts">
         <label><input type="checkbox" data-src="system" checked> 시스템</label>
@@ -394,6 +396,14 @@
         <span class="meas" id="tlMeas">클릭 2번: 두 시점 간격 측정</span>
       </div>
       <div id="tlWrap"><canvas id="tlCanvas"></canvas></div>
+    </div>
+    <div class="fpanel" id="pVerify">
+      <div class="tlbar">
+        <button type="button" id="vfRun">다시 검증</button>
+        <label title="PLAY 모드 · 오버라이드 100% 로 계산 (TEACH 의 250 mm/s 제한 없음)"><input type="checkbox" id="vfAuto"> 자동 운전 조건</label>
+        <label title="미리 돌린 TCP 경로를 3D 화면에 표시 (초록: 정상, 빨강: 간섭, 노랑: 고른 줄)"><input type="checkbox" id="vfPath"> 3D 경로</label>
+      </div>
+      <div id="verifyOut"></div>
     </div>
     <div class="fpanel" id="pVar">
       <div class="tlbar"><input type="text" id="varSearch" placeholder="변수 검색 (이름·범위·값)" size="26"></div>
@@ -495,7 +505,11 @@
         <tr><td><kbd>Space</kbd></td><td>프로그램 시작 / 홀드 / 재개</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>저장 및 컴파일</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>저장 후 프로그램 시작</td></tr>
-        <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>에디터 내 문자열 찾기</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>사전 검증 (로봇을 움직이지 않음)</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd> / <kbd>H</kbd> / <kbd>G</kbd></td><td>에디터 찾기 · 바꾸기 · 줄 번호로 이동</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>/</kbd></td><td>선택한 줄 주석 처리 / 해제</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> / <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd></td><td>선택한 줄 옮기기 / 복제</td></tr>
+        <tr><td><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>선택한 줄 들여쓰기 / 내어쓰기</td></tr>
         <tr><td><kbd>-</kbd> / <kbd>+</kbd></td><td>시뮬레이션 배속 조절</td></tr>
         <tr><td><kbd>1</kbd>~<kbd>5</kbd></td><td>3D 카메라 프리셋 (등각·상면·정면·측면·TCP)</td></tr>
         <tr><td><kbd>T</kbd></td><td>직접교시 켜기 / 끄기</td></tr>

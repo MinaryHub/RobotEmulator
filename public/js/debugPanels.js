@@ -1,4 +1,5 @@
 // 하단 패널: 신호 타임라인(로직 애널라이저) + 변수 감시 + 통신 모니터(P0-4)
+import { download } from './net.js';
 import { ioLabelMap } from './ioLabels.js';
 import { t } from './i18n.js';
 
@@ -196,7 +197,7 @@ export function initDebugPanels({ cmd, isConnected = () => true }) {
   $('#tlSigs').oninput = draw;
   $('#tlPause').onchange = () => { if (!$('#tlPause').checked) { tl.marks = []; $('#tlMeas').textContent = '클릭 2번: 두 시점 간격 측정'; } };
   const tlCsv = $('#tlCsv');
-  if (tlCsv) tlCsv.onclick = () => { location.href = '/api/timeline.csv'; };
+  if (tlCsv) tlCsv.onclick = () => download('/api/timeline.csv');
   new ResizeObserver(draw).observe($('#tlWrap'));
 
   // ---- 변수
@@ -293,11 +294,7 @@ export function initDebugPanels({ cmd, isConnected = () => true }) {
   const trCsv = $('#trCsv');
   if (trCsv) trCsv.onclick = () => {
     const iface = $('#trIface')?.value || '';
-    const errOnly = $('#trErrOnly')?.checked ? '1' : '';
-    const qs = new URLSearchParams();
-    if (iface) qs.set('iface', iface);
-    if (errOnly) qs.set('errorsOnly', '1');
-    location.href = `/api/traffic.csv${qs.toString() ? `?${qs}` : ''}`;
+    download('/api/traffic.csv', { iface, errorsOnly: $('#trErrOnly')?.checked ? '1' : '' });
   };
 
   return {
