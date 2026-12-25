@@ -213,6 +213,26 @@ console.log('\n■ 6. TEACH 250 mm/s 속도 상한 & ×1 배속 잠금');
   // 200 mm / 250 mm/s = 0.8s + accel >= 0.8s
   ok(dtTeach >= 0.8, `TEACH 모드(제한 ON): v=1000 → ${TEACH_TCP_MAX}mm/s 캡 적용 (${dtTeach.toFixed(2)}s >= 0.8s)`);
 
+  // 관절 이동·관절 조그: 평균이 아니라 이동 중 어느 순간에도 250 mm/s 이하 (직선거리가 짧은 큰 회전 포함)
+  for (const id of ['yaskawa-gp7', 'kuka-kr6-r900', 'ur-ur5e']) {
+    const v = new Controller({ realtime: false });
+    v.setRobot(id); v.setMode('TEACH', 'ui'); v.setServo(true, 'ui');
+    let peak = 0;
+    const step = (jog = false) => { const a = fkTcp(v.robot, v.joints, v.tool, null).p; jog ? v.applyJog(0.01) : v._step(0.01); const b = fkTcp(v.robot, v.joints, v.tool, null).p; peak = Math.max(peak, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / 0.01); };
+    const j0 = [...v.joints];
+    for (const to of [[150, 0, 0], [-60, 20, -15], [-60, 20, -15]]) {
+      let done = false, err = null;
+      v.move({ kind: 'J', target: { joints: j0.map((x, i) => x + (to[i] ?? 0)) }, speed: { frac: 1 } }).then(() => { done = true; }, (e) => { err = e; });
+      for (let i = 0; i < 6000 && !done && !err; i++) { step(); await new Promise((r) => setImmediate(r)); }
+      if (err) throw err;
+    }
+    ok(peak <= TEACH_TCP_MAX * 1.02 && peak > 200, `${id} TEACH 관절 이동: 최고 TCP ${peak.toFixed(0)} mm/s <= ${TEACH_TCP_MAX}`);
+    peak = 0;
+    for (let i = 0; i < 40; i++) { v.startJog({ type: 'joint', axis: 0, dir: 1, speed: 1 }); step(true); }
+    ok(peak <= TEACH_TCP_MAX * 1.02 && peak > 200, `${id} TEACH 관절 조그: 최고 TCP ${peak.toFixed(0)} mm/s <= ${TEACH_TCP_MAX}`);
+    v.close();
+  }
+
   c.setMode('PLAY', 'ui');
   const s1 = c.simMs;
   await c.move({ kind: 'L', target: { pose: p0 }, speed: { tcp: 1000 } });

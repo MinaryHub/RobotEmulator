@@ -23,6 +23,7 @@ function mkCtrl(robotId, files) {
   const c = new Controller();
   c.setRobot(robotId);
   c.loadFiles(files || hr.defaultFiles(c), true); // 같은 제조사 내 모델 변경 시 예제 재생성
+  c.setMode('PLAY');   // 자동 운전 조건 (TEACH 는 TCP 250 mm/s 로 감속되어 오래 걸림)
   c.setServo(true);
   c.setOverride(100);
   return c;

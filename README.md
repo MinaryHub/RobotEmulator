@@ -136,7 +136,9 @@ The server checks GitHub releases at startup and every 24 hours. When a newer ve
 | Cycle time | Measured on the simulation clock (HOLD excluded, independent of PC load), split into motion / wait / other, with the slowest lines and recent history. Optional automatic workpiece reset on every start |
 | Collision check | Robot links and gripper approximated by capsules, checked every tick against the table, floor, pedestal, workpieces and the robot itself. Modes: OFF / Warn / Stop (alarm), with 3D highlighting and an optional collision-model view |
 | 3D model import | Place machines, jigs and fences from CAD (STEP, IGES, STL, OBJ, GLB). Triangle-accurate collisions (BVH), workpieces rest on model tops, edit position, rotation, scale, units, up axis and opacity. Saved with the project |
-| Programs | Web editor with syntax highlighting, current-line display and compile-error locations. Start, step, hold, stop, reset (Space: start / hold / resume), insert the current position, open and download files |
+| Programs | Web editor with syntax highlighting, current-line display, error checking while typing, find and replace, comment and move-line shortcuts. Start, step, hold, stop, reset (Space: start / hold / resume), insert the current position, open and download files |
+| Dry run | `✓ Check` simulates the program to the end without moving the robot: collisions, unreachable points, joint limits, empty grasps, signal waits and expected cycle time with line numbers, plus a 3D path preview |
+| Scenario tests | Describe inputs, waits, checks, faults and time measurements in JSON and run them headless with JUnit XML output: `node server/index.js --scenario examples/scenarios/plc-handshake.json --junit report.xml` |
 | Grippers | 15 built-in gripper models (below) plus custom STL grippers. Opened and closed by DO with closed / opened / part-present DI feedback. Picking, carrying and dropping workpieces is simulated |
 | Direct teach | Drag the TCP handle in 3D to move or rotate (BASE/TOOL, snapping), drag a link to turn its joint, undo, toggle the gripper, record with `Enter`. Unreachable, singular or colliding targets are refused with a reason (`T` key) |
 | Operation | Joint and Cartesian jog (BASE/TOOL), servo on/off, mode switching, forced outputs and simulated inputs, I/O labels (CSV import/export), 3D work envelope (wrist-center reach) |
@@ -167,19 +169,22 @@ The detailed syntax supported for each language is described at the top of its m
 
 ## Claude integration (chat and MCP)
 
-The web chat and the MCP server share the same 11 tools (`server/ai/tools.js`).
+The web chat and the MCP server share the same 16 tools (`server/ai/tools.js`).
 
 | Tool | What it does |
 |---|---|
 | `get_context` | Robot, language, gripper I/O, current pose, cell layout (workpiece, table and device coordinates), cameras, program state |
 | `get_language_guide` | Summary of the vendor language as supported, plus a working example generated for the current cell |
 | `read_program` / `write_program` | Read / save and compile controller files (shown in the editor immediately, compile errors returned) |
+| `check_program` | Simulates the program to the end without moving the robot and returns collisions, unreachable points, signal waits and the expected cycle time with line numbers (any mode, usually under a second) |
 | `run_program` | start · step · stop · reset · reset_alarms · status — returns cycle time, alarms, collisions, workpiece positions and logs (only the virtual robot moves) |
+| `delete_program` / `reset_scene` | Delete a program file / reset workpieces and cell |
+| `get_variables` | List or search variables and registers |
 | `get_logs` | Controller log |
 | `set_servo` | Servo on/off (optionally reset alarms first) |
 | `move_robot` | Move the virtual robot: home / joint angles / relative joints / absolute TCP (vendor notation) / relative TCP (BASE or TOOL), joint or linear, speed %. Waits for arrival and returns joints, TCP, alarms and collisions |
 | `gripper` | Open or close the gripper (drives the gripper DO, updates feedback DI and picking) |
-| `set_io` | Set DO outputs, simulate DI inputs |
+| `set_io` / `set_analog_io` | Set DO outputs and simulate DI inputs / write AI and AO |
 | `stop_robot` | hold · resume · stop (cancel motion + stop program) · status |
 
 Commands that move the robot (servo on, `move_robot`, `run_program` start/step, `stop_robot` resume, `gripper`, `set_io`) count as **external commands**, like a PLC or host PC, so they are allowed **only in REMOTE mode**. The mode can only be changed on the screen; turning off the mode interlock lifts the restriction. E-stop and the safety fence always apply, and direct moves are refused while a program runs. Writing and compiling programs, reading state and I/O, stop, HOLD and servo off work in any mode. Example prompts: "Turn the servo on and raise Z by 50 mm", "Go above W1 and close the gripper".

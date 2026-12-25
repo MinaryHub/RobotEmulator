@@ -19,6 +19,8 @@ import { AssetStore, MAX_UPLOAD } from './assets.js';
 import { Updater } from './updater.js';
 import { importBackup, isZipBuffer } from './backup.js';
 import { parseCliArgs, runScenario, toJUnitXml } from './hil.js';
+import { createStaticHandler } from './static.js';
+import { dryRun, lintProgram } from './dryrun.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cli = parseCliArgs(process.argv.slice(2));
@@ -151,32 +153,14 @@ function loadConfig() {
 }
 
 // ---------------------------------------------------------------- 정적 파일
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary' };
-const STATIC = [
+const serveStatic = createStaticHandler([
   ['/vendor/three/', path.join(ROOT, 'node_modules/three/')],
   ['/vendor/occt/', path.join(ROOT, 'node_modules/occt-import-js/dist/')],   // STEP/IGES 변환 (브라우저 WASM)
   ['/assets/models/', ASSET_DIR + path.sep],
   ['/shared/', path.join(ROOT, 'shared/')],
   ['/examples/', path.join(ROOT, 'examples/')],
   ['/', path.join(ROOT, 'public/')],
-];
-
-function serveStatic(req, res) {
-  let url;
-  try { url = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
-  if (url === '/') url = '/index.html';
-  for (const [prefix, dir] of STATIC) {
-    if (!url.startsWith(prefix)) continue;
-    const file = path.join(dir, url.slice(prefix.length));
-    if (!file.startsWith(dir)) break;
-    if (fs.existsSync(file) && fs.statSync(file).isFile()) {
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-      fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
-      return;
-    }
-  }
-  res.writeHead(404); res.end('Not found');
-}
+]);
 
 // ---------------------------------------------------------------- 명령 처리 (WS/REST 공용)
 let comms = [];
@@ -259,6 +243,9 @@ async function handleCmd(m) {
     case 'loadExample': ctrl.loadExample(); return { files: filesMsg() };
     case 'getFiles': return { files: filesMsg() };
     case 'breakpoints': ctrl.breakpoints = new Set((m.list || []).map(String)); ctrl.emitState(); return;
+    // 사전 검증: 복제한 컨트롤러에서 끝까지 미리 실행 (화면의 로봇은 그대로). files/main = 저장하지 않은 편집 내용
+    case 'dryRun': return { dry: await dryRun(ctrl, { ...editorFiles(m), auto: !!m.auto, maxSimSec: m.maxSimSec, path: m.path !== false }) };
+    case 'lint': return { lint: lintProgram(ctrl, editorFiles(m)) };
     case 'vars': return { vars: listVars(ctrl) };
     case 'timeline': return { timeline: timeline.snapshot() };
     case 'timelineClear': timeline.clear(); return;
@@ -308,6 +295,13 @@ async function handleCmd(m) {
   }
 }
 
+// 편집기에서 온 { files: {이름: 내용}, main } (둘 다 선택)
+function editorFiles(m) {
+  if (m.files !== undefined && (!m.files || typeof m.files !== 'object' || Object.values(m.files).some((t) => typeof t !== 'string'))) throw new Error('파일 목록(files)이 올바르지 않습니다');
+  if (m.main !== undefined && m.main !== null && typeof m.main !== 'string') throw new Error('메인 프로그램 이름(main)이 올바르지 않습니다');
+  return { files: m.files ?? null, main: m.main ?? null };
+}
+
 const filesMsg = () => ({ main: ctrl.main, files: Object.fromEntries(ctrl.files) });
 
 // 바이너리 본문 읽기 (상한 초과 시 413 응답을 안전히 보낼 수 있도록 destroy 대신 pause)
@@ -330,7 +324,7 @@ function readBody(req, max) {
 
 // ---------------------------------------------------------------- HTTP 서버
 let serverReady = false;
-const READ_ONLY_CMDS = new Set(['getFiles', 'vars', 'timeline', 'traffic', 'projectList', 'projectExport', 'state', 'about']);
+const READ_ONLY_CMDS = new Set(['getFiles', 'lint', 'vars', 'timeline', 'traffic', 'projectList', 'projectExport', 'state', 'about']);
 function isReadOnlyCmd(m) {
   if (!m || typeof m !== 'object') return false;
   if (READ_ONLY_CMDS.has(m.cmd)) return true;
@@ -475,7 +469,7 @@ async function handleHttp(req, res) {
     try { await handleMcp(ctrl, req, res); } catch (e) { if (!res.headersSent) { res.writeHead(500); res.end(); } ctrl.log('comm', `[MCP] 오류: ${e.message}`); }
     return;
   }
-  serveStatic(req, res);
+  await serveStatic(req, res);
 }
 
 // ---------------------------------------------------------------- WebSocket
@@ -661,6 +655,19 @@ function stateDelta(st) {
   }
   return st;
 }
+// 느린 클라이언트(전송 대기 2MB 초과)는 건너뛰고 표시해 두었다가, 밀린 것이 빠지면 전체 상태를 보낸다.
+// (생략된 항목만 다시 보내면 건너뛴 사이에 바뀐 셀 배치·안전 설정 등이 그 화면에서 계속 옛 값으로 남음)
+function broadcastState() {
+  const st = ctrl.snapshot();
+  let full = null, delta = null;
+  for (const c of wss.clients) if (c.readyState === 1 && c._stale && c.bufferedAmount <= WS_MAX_BUFFERED) { full = JSON.stringify({ type: 'state', state: st }); break; }
+  stateDelta(st);
+  for (const c of wss.clients) {
+    if (c.readyState !== 1) continue;
+    if (c.bufferedAmount > WS_MAX_BUFFERED) { c._stale = true; continue; }
+    if (c._stale && full) { c._stale = false; c.send(full); } else c.send(delta ??= JSON.stringify({ type: 'state', state: st }));
+  }
+}
 let pending = false;
 ctrl.on('state', () => {
   if (pending || !wss.clients.size) return;
@@ -668,7 +675,7 @@ ctrl.on('state', () => {
   setTimeout(() => {
     pending = false;
     if (!wss.clients.size) return;
-    broadcast({ type: 'state', state: stateDelta(ctrl.snapshot()) }, { droppable: true });
+    broadcastState();
   }, 33);
 });
 // 로그는 100ms 단위로 묶어 전송 (반복문 안의 출력이 쏟아져도 클라이언트·네트워크가 버티도록, 묶음당 최대 300개)

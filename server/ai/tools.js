@@ -2,6 +2,7 @@
 //  - 모든 도구는 컨트롤러(ctrl)를 직접 조작한다 → 웹 UI 에 즉시 반영
 //  - 입력 스키마는 JSON Schema (MCP inputSchema / Claude API input_schema 공용)
 //  - run(ctrl, input) → 결과 객체(JSON 직렬화해 반환). 실패는 Error throw → 호출 측에서 isError 처리
+import { dryRun } from '../dryrun.js';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { VENDORS } from '../../shared/robots.js';
@@ -187,6 +188,20 @@ export const TOOLS = [
       ctrl.emit('files');
       return { saved: name, main: ctrl.main, files: [...ctrl.files.keys()], compileError: ctrl.compileError ?? null, ok: !ctrl.compileError };
     },
+  },
+  {
+    name: 'check_program',
+    description: '저장된 메인 프로그램을 복제한 가상 컨트롤러에서 끝까지 미리 돌려 문제를 찾는다. 화면의 로봇은 움직이지 않고 운전 모드·서보와 무관하며 보통 1초 안에 끝난다. 결과: outcome(done 정상 종료 / limit 끝나지 않는 반복 / stalled 외부 신호 대기에서 멈춤 / error 알람 / compile 컴파일 오류 / network 소켓 명령에서 중단), issues(간섭·도달 불가·관절 한계 근접·빈손 파지 등을 파일·줄 번호와 함께), cycle(예상 사이클 타임과 시간이 많이 걸린 줄), clearance(부위별 최소 여유 mm), objects(공작물 최종 위치). write_program 뒤에 먼저 이 도구로 확인하고, 실제로 움직여 보여 줄 때 run_program 을 쓴다.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        auto: { type: 'boolean', description: 'true 면 자동 운전 조건(PLAY, 오버라이드 100%)으로 계산. 기본 false = 현재 모드·오버라이드 (TEACH 는 TCP 250 mm/s 제한)' },
+        max_sim_seconds: { type: 'number', minimum: 1, maximum: 3600, description: '끝나지 않는 프로그램을 어디까지 돌릴지 (시뮬레이션 시간 초, 기본 300)' },
+      },
+      additionalProperties: false,
+    },
+    annotations: RO_ANN,
+    run: (ctrl, { auto = false, max_sim_seconds } = {}) => dryRun(ctrl, { auto, maxSimSec: max_sim_seconds, path: false }),
   },
   {
     name: 'delete_program',

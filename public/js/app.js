@@ -12,6 +12,8 @@ import { initChatPanel, onChatEvent, onChatReconnect } from './chatPanel.js';
 import { initSysioPanel, renderSysioPanel, loadSysioPresets } from './sysioPanel.js';
 import { initFaultPanel, renderFaultPanel } from './faultPanel.js';
 import { ioLabelMap, escHtml, labelsToCsv, csvToLabels } from './ioLabels.js';
+import { initVerifyPanel } from './verifyPanel.js';
+import { api } from './net.js';
 import { initAboutPanel, onAbout, onRestarting } from './aboutPanel.js';
 import { extractPointAtLine, touchUpAtLine } from '/shared/teachOps.js';
 import { xyzrpyFromFrame } from '/shared/poseformat.js';
@@ -32,9 +34,15 @@ const app = {
   aioKind: 'ai', ioGroupSig: '', aioSig: '',
 };
 
+let verifyPanel = null;
 const view = new RobotView($('#viewport'));
 const editor = new CodeEditor($('#editor'));
-editor.onChange = () => { if (app.openFile) { app.buffers[app.openFile] = editor.text; app.dirty.add(app.openFile); renderFileTabs(); } };
+editor.onChange = () => {
+  if (!app.openFile) return;
+  app.buffers[app.openFile] = editor.text;
+  if (!app.dirty.has(app.openFile)) { app.dirty.add(app.openFile); renderFileTabs(); }   // 탭은 상태가 바뀔 때만 다시 그림
+  sourceChanged();
+};
 editor.onCursor = ({ line, col }) => { app.cursorLine = line; setText($('#edCursor'), `Ln ${line}, Col ${col}`); };
 
 // ---------------------------------------------------------------- WebSocket (지수 백오프 재연결)
@@ -75,7 +83,7 @@ function connect() {
     if (m.type === 'init') onInit(m);
     else if (m.type === 'state') onState(withSticky(m.state));
     else if (m.type === 'log') addLog(m.entry);
-    else if (m.type === 'logs') m.entries.forEach(addLog);
+    else if (m.type === 'logs') for (const e of m.entries) addLog(e);
     else if (m.type === 'files') onFiles(m);
     else if (m.type === 'comms') { app.comms = m.comms; if (m.protocolMode) app.protocolMode = m.protocolMode; renderComms(); }
     else if (m.type === 'controlLock') onControlLock(m);
@@ -98,17 +106,21 @@ function withSticky(st) {
 const CMD_TIMEOUT_MS = 20000;
 // 명령 전송 → 응답 Promise. 실패하면 로그와 알림(토스트)에 표시하고 거부.
 // 호출부가 오류를 처리하지 않아도 되도록 버튼 핸들러용 run() 은 오류를 삼킨다
-function cmd(name, args = {}) {
-  return new Promise((res, rej) => {
-    if (!isWsOpen()) { rej(new Error('서버에 연결되어 있지 않습니다')); return; }
-    const id = ++reqId;
-    const timer = setTimeout(() => { if (pending.delete(id)) rej(new Error(`응답 시간 초과 (${name})`)); }, CMD_TIMEOUT_MS);
-    pending.set(id, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); }, timer });
-    ws.send(JSON.stringify({ ...args, cmd: name, rid: id }));   // rid: 요청 번호 (args.id 는 로봇·프리셋 id)
-  }).catch((e) => {
+function cmd(name, args = {}, timeoutMs) {
+  return request(name, args, timeoutMs).catch((e) => {
     addLog({ t: Date.now(), src: 'alarm', msg: e.message });
     showToast(`<b>명령 실패 (${escHtml(name)})</b> — ${escHtml(e.message)}`);
     throw e;
+  });
+}
+// 오류를 화면에 띄우지 않는 형태 (편집 중 자동 검사 등 — 호출부가 처리)
+function request(name, args = {}, timeoutMs = CMD_TIMEOUT_MS) {
+  return new Promise((res, rej) => {
+    if (!isWsOpen()) { rej(new Error('서버에 연결되어 있지 않습니다')); return; }
+    const id = ++reqId;
+    const timer = setTimeout(() => { if (pending.delete(id)) rej(new Error(`응답 시간 초과 (${name})`)); }, timeoutMs);
+    pending.set(id, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); }, timer });
+    ws.send(JSON.stringify({ ...args, cmd: name, rid: id }));   // rid: 요청 번호 (args.id 는 로봇·프리셋 id)
   });
 }
 // 이벤트 핸들러에서 쓰는 형태: 오류는 이미 표시했으므로 처리되지 않은 거부로 남기지 않음
@@ -148,8 +160,8 @@ function onInit(m) {
   Object.assign(app, { robots: m.robots, grippers: m.grippers, vendors: m.vendors, comms: m.comms, protocolMode: m.protocolMode || 'vendor', aiEnabled: m.aiEnabled !== false, clientId: m.clientId, role: m.role });
   applyChatVisibility();
   onControlLock(m.controlLock);
-  $('#log').innerHTML = '';
-  m.logs.forEach(addLog);
+  clearLog();
+  for (const e of m.logs) addLog(e);
   buildSelectors();
   buildGripperCards();
   onFiles(m.files);
@@ -355,8 +367,7 @@ function renderCycle(st) {
     </table>
     <div class="hist">최근 사이클: ${hist}  (* 블렌딩 OFF)</div>`;
   $$('#cycDetail tr[data-l]').forEach((tr) => (tr.onclick = () => {
-    if (tr.dataset.f && app.buffers[tr.dataset.f] !== undefined) openFile(tr.dataset.f);
-    editor.setExecLine(Number(tr.dataset.l), true);
+    goToLine(tr.dataset.f, Number(tr.dataset.l));
   }));
 }
 $('#chkAutoScene').onchange = (e) => run('autoResetScene', { on: e.target.checked });
@@ -425,7 +436,9 @@ function renderProgram(st) {
   const running = p.status === 'running' || p.status === 'paused';
   editor.setExecLine((running || p.ppCustom) && cur && cur.file === app.openFile ? cur.line : null, running);
   if (running && cur?.file && cur.file !== app.openFile && app.files[cur.file] !== undefined && !app.dirty.has(app.openFile)) openFile(cur.file);
-  const ce = p.compileError;
+  // 저장하지 않은 편집이 있으면 그 내용을 검사한 결과(lint)를, 없으면 컨트롤러의 컴파일 결과를 표시
+  const draft = app.dirty.size ? app.lint : null;
+  const ce = draft ? draft.error : p.compileError;
   const cm = $('#compileMsg');
   if (ce) {
     if (cm.className !== 'cmsg err') cm.className = 'cmsg err';
@@ -433,7 +446,7 @@ function renderProgram(st) {
     editor.setErrLine(ce.file === app.openFile ? ce.line : null);
   } else {
     if (cm.className !== 'cmsg') cm.className = 'cmsg';
-    setText(cm, p.main ? `✔ ${p.main} 컴파일 OK` : '');
+    setText(cm, draft ? '✔ 편집한 내용 문법 OK (저장 전)' : p.main ? `✔ ${p.main} 컴파일 OK` : '');
     editor.setErrLine(null);
   }
   if (app.main !== p.main) { app.main = p.main; renderFileTabs(); }
@@ -890,6 +903,7 @@ $$('#segProtoMode button').forEach((b) => (b.onclick = async () => {
 
 // ---------------------------------------------------------------- 로그 (검색 · 스크롤 고정 · 내보내기)
 const logEl = $('#log');
+const LOG_MAX = 1500;
 const logFilter = () => Object.fromEntries($$('.logopts input[data-src]').map((c) => [c.dataset.src, c.checked]));
 function logMatches(d, f, q) {
   if (f[d.className] === false) return false;
@@ -901,24 +915,40 @@ function applyLogFilter() {
   const q = ($('#logSearch')?.value || '').trim().toLowerCase();
   for (const d of logEl.children) d.hidden = !logMatches(d, f, q);
 }
+// 한꺼번에 많이 오는 로그는 모아서 한 번에 붙임 (줄마다 스크롤 위치를 재면 화면이 멈춤)
+let logQueue = [], logTimer = null;
 function addLog(e) {
+  logQueue.push(e);
+  if (logQueue.length > LOG_MAX) logQueue = logQueue.slice(-LOG_MAX);
+  logTimer ??= setTimeout(flushLog, 40);
+}
+function clearLog() { logQueue = []; logEl.innerHTML = ''; }
+function flushLog() {
+  clearTimeout(logTimer);
+  logTimer = null;
+  if (!logQueue.length) return;
+  const f = logFilter();
+  const q = ($('#logSearch')?.value || '').trim().toLowerCase();
+  const frag = document.createDocumentFragment();
+  for (const e of logQueue) { const d = logRow(e); d.hidden = !logMatches(d, f, q); frag.append(d); }
+  logQueue = [];
+  const atBottom = !$('#logPause')?.checked && logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 20;
+  logEl.append(frag);
+  for (let n = logEl.childElementCount - LOG_MAX; n > 0; n--) logEl.firstChild.remove();
+  if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+}
+function logRow(e) {
   const d = document.createElement('div');
   d.className = e.src;
   const t = new Date(e.t).toTimeString().slice(0, 8);
   d.innerHTML = `<span class="ts">${t}</span> <span class="src">${escHtml(e.src)}</span>`;
   d.append(document.createTextNode(e.msg));
-  const f = logFilter();
-  const q = ($('#logSearch')?.value || '').trim().toLowerCase();
-  d.hidden = !logMatches(d, f, q);
-  const paused = !!$('#logPause')?.checked;
-  const atBottom = !paused && logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 20;
-  logEl.append(d);
-  while (logEl.childElementCount > 1500) logEl.firstChild.remove();
-  if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+  return d;
 }
 $$('.logopts input[data-src]').forEach((c) => (c.onchange = applyLogFilter));
 $('#logSearch').oninput = applyLogFilter;
 $('#btnExportLog').onclick = () => {
+  flushLog();
   const lines = [...logEl.children].filter((d) => !d.hidden).map((d) => d.textContent);
   const a = document.createElement('a');
   const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' }));
@@ -927,10 +957,12 @@ $('#btnExportLog').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 };
-$('#btnClearLog').onclick = () => (logEl.innerHTML = '');
+// '지우기' 는 하단 탭이 함께 쓰는 버튼 — 다른 탭의 동작은 debugPanels.js · verifyPanel.js
+$('#btnClearLog').onclick = () => { if ($('#ftabs button.active')?.dataset.p === 'pLog') clearLog(); };
 
 // ---------------------------------------------------------------- 파일/에디터
 function onFiles(m) {
+  if (JSON.stringify(app.files) !== JSON.stringify(m.files)) sourceChanged();
   app.files = m.files;
   for (const [n, t] of Object.entries(m.files)) if (!app.dirty.has(n)) app.buffers[n] = t;
   for (const n of Object.keys(app.buffers)) if (!(n in m.files) && !app.dirty.has(n)) delete app.buffers[n];
@@ -952,6 +984,30 @@ function openFile(n) {
   renderFileTabs();
   app.st && renderProgram(app.st);
 }
+// 파일을 열고 그 줄로 이동
+function goToLine(file, line) {
+  if (!file || app.buffers[file] === undefined) return;
+  if (file !== app.openFile) openFile(file);
+  if (window.matchMedia('(max-width: 960px)').matches) setMobilePane('right');
+  if (line) editor.goToLine(line);
+}
+// 편집 내용이 바뀜: 입력이 잠시 멈추면 저장하지 않고 문법만 검사 → 오류 줄 표시
+let lintTimer = null, lintSeq = 0;
+function sourceChanged() {
+  verifyPanel?.markStale();
+  clearTimeout(lintTimer);
+  lintTimer = setTimeout(lintNow, 350);
+}
+async function lintNow() {
+  if (!app.dirty.size || !isWsOpen()) { app.lint = null; return; }
+  const seq = ++lintSeq;
+  const r = await request('lint', draftSource()).catch(() => null);
+  if (seq !== lintSeq) return;      // 검사하는 사이 또 바뀜
+  app.lint = r?.lint ?? null;
+  if (app.st) renderProgram(app.st);
+}
+// 저장하지 않은 편집 내용 (사전 검증·문법 검사용)
+const draftSource = () => ({ files: Object.fromEntries([...app.dirty].map((n) => [n, app.buffers[n]])), main: app.main ?? app.openFile });
 // 저장: 보낸 내용과 현재 버퍼가 같을 때만 '저장됨' 처리 (저장 중에 계속 입력한 내용은 dirty 로 남음)
 async function saveAll() {
   for (const n of [...app.dirty]) {
@@ -963,11 +1019,11 @@ async function saveAll() {
 }
 $('#btnSave').onclick = () => saveAll().catch(() => {});
 $('#btnFind').onclick = () => editor.openFind();
-// Ctrl/Cmd+S 저장, Ctrl/Cmd+Enter 저장 후 시작(에디터 안에서도). e.code 기준 → 한글 입력·Caps Lock 에서도 동작
+// Ctrl/Cmd+S 저장, Ctrl/Cmd+Enter 저장 후 시작, +Shift 는 사전 검증(에디터 안에서도). e.code 기준 → 한글 입력·Caps Lock 에서도 동작
 document.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
   if (e.code === 'KeyS') { e.preventDefault(); saveAll().catch(() => {}); }
-  else if (e.code === 'Enter' || e.code === 'NumpadEnter') { if (document.querySelector('dialog[open]')) return; e.preventDefault(); $('#btnStart').onclick(); }
+  else if (e.code === 'Enter' || e.code === 'NumpadEnter') { if (document.querySelector('dialog[open]')) return; e.preventDefault(); e.shiftKey ? verifyPanel.verify() : $('#btnStart').onclick(); }
 });
 // 저장하지 않은 변경이 있으면 창 닫기·새로고침 전에 확인
 window.addEventListener('beforeunload', (e) => { if (app.dirty.size) { e.preventDefault(); e.returnValue = ''; } });
@@ -1174,10 +1230,11 @@ $('#btnTeach').onclick = () => {
         lines.splice(posHdr + 1, 0, `${tag}=${coords.join(',')}`);
         const np = lines.findIndex((l) => l.startsWith('///NPOS'));
         if (np >= 0) lines[np] = lines[np].replace(/^\/\/\/NPOS (\d+)/, (_, c) => `///NPOS ${Number(c) + 1}`);
-        editor.ta.value = lines.join('\n');
-        const off = lines.slice(0, lineNo + 1 + (posHdr < lineNo ? 1 : 0)).join('\n').length;
-        editor.ta.selectionStart = editor.ta.selectionEnd = off;
-        editor.insertAtCursor(postype === 'PULSE' ? `MOVJ ${tag} VJ=50.00` : `MOVL ${tag} V=250.0`);
+        // 커서 줄 다음에(빈 줄이면 그 줄에) 이동 명령 추가. 위치 변수와 함께 한 번의 편집 → Ctrl+Z 한 번으로 되돌아감
+        const at = lineNo + (posHdr < lineNo ? 1 : 0), mov = postype === 'PULSE' ? `MOVJ ${tag} VJ=50.00` : `MOVL ${tag} V=250.0`;
+        const k = lines[at].trim() ? at + 1 : at;
+        lines.splice(k, k === at ? 1 : 0, mov);
+        editor.replaceText(lines.join('\n'), lines.slice(0, k + 1).join('\n').length);
       } else {
         // 헤더 없는 빈 파일: 기본 //POS 스켈레톤에 C 포인트와 MOVL 함께 삽입 (활성 Tool/User 반영)
         const fr = st.frames;
@@ -1214,15 +1271,8 @@ $('#btnTouchUp').onclick = () => {
   if (!r.ok) { showToast(`<b>좌표 덮어쓰기 불가</b> — ${escHtml(r.reason)}`); return; }
   app.buffers[r.file] = r.text;
   app.dirty.add(r.file);
-  if (r.file === app.openFile) {
-    const ss = editor.ta.selectionStart, se = editor.ta.selectionEnd, stp = editor.ta.scrollTop;
-    editor.ta.value = r.text;
-    editor.ta.selectionStart = Math.min(ss, r.text.length);
-    editor.ta.selectionEnd = Math.min(se, r.text.length);
-    editor.ta.scrollTop = stp;
-    editor.dirty = true;
-    editor.render();
-  }
+  if (r.file === app.openFile) editor.replaceText(r.text, editor.ta.selectionStart);
+  else sourceChanged();
   renderFileTabs();
   addLog({ t: Date.now(), src: 'system', msg: `좌표 덮어쓰기 (Touch-Up): ${r.label} (${r.file}:${r.line})` });
   showToast(`좌표 덮어쓰기 완료: <b>${escHtml(r.label)}</b> (${escHtml(r.file)}:${r.line})`, 'ok');
@@ -1286,7 +1336,7 @@ function setMobilePane(pane) {
   if (pane === 'view') {
     requestAnimationFrame(() => view.resize());
   } else if (pane === 'right') {
-    requestAnimationFrame(() => { editor.syncScroll(); editor.render(); });
+    requestAnimationFrame(() => editor.render());
   } else if (pane === 'left' && app.st) {
     const actTab = $('#left .tab.active')?.id;
     if (actTab === 'tIO') renderIO(app.st);
@@ -1420,7 +1470,7 @@ $('#projExport').onclick = async () => {
     await saveAll();
     // 셀에 배치한 3D 모델 파일까지 묶은 JSON 1개 → 다른 PC 에서 그대로 가져오기 가능
     const n = $('#projName').value.trim();
-    const res = await fetch(`/api/project/export${n ? `?name=${encodeURIComponent(n)}` : ''}`);
+    const res = await fetch(api('/api/project/export', { name: n }));
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || res.statusText);
     const blob = new Blob([JSON.stringify(r)], { type: 'application/json' });
@@ -1439,16 +1489,27 @@ $('#projFile').onchange = async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f) return;
+  if (app.dirty.size && !confirm('저장하지 않은 편집 내용이 있습니다. 프로젝트를 가져오면 사라집니다. 계속할까요?')) return;
+  // 서버가 새 파일 목록을 바로 보내므로 편집 내용을 먼저 비우되, 가져오기에 실패하면 되돌림
+  const keep = { dirty: new Set(app.dirty), buffers: { ...app.buffers } };
+  app.dirty.clear(); app.buffers = {};
   try {
-    app.dirty.clear(); app.buffers = {};
-    const res = await fetch('/api/project/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: f });
+    const res = await fetch(api('/api/project/import'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: f });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || res.statusText);
     showToast(r.models ? `가져옴: 3D 모델 ${r.models}개 포함` : '가져옴', 'ok');
     dlg.close();
-  } catch (err) { alert(`가져오기 실패: ${err.message}`); }
+  } catch (err) {
+    for (const n of keep.dirty) { app.dirty.add(n); app.buffers[n] = keep.buffers[n]; }
+    onFiles({ files: app.files, main: app.main });
+    alert(`가져오기 실패: ${err.message}`);
+  }
 };
 
+verifyPanel = initVerifyPanel({
+  request, view, goTo: goToLine, showToast, getSource: draftSource,
+  showTab: () => { $('#ftabs button[data-p="pVerify"]').click(); if (window.matchMedia('(max-width: 960px)').matches) setMobilePane('foot'); },
+});
 const dbg = initDebugPanels({ cmd, isConnected: isWsOpen });
 initSysioPanel({ cmd, getState: () => app.st });
 initCellPanel({ cmd, view, getState: () => app.st });

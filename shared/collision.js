@@ -18,7 +18,7 @@
 //  4) 받침대(pedestal, 반경 d/2, floorZ~0 원기둥): turret 은 받침대 위에 놓여 있으므로 검사하지 않고
 //     wrist / tool 만 검사
 //  5) opts.ignoreObjects 에 있는 공작물(파지 중인 공작물 등)은 검사 제외
-//  6) opts.margin(mm) 만큼 모든 캡슐 반경을 키워 검사 (기본 0)
+//  6) opts.margin(mm) 만큼 모든 캡슐 반경을 키워 검사 (기본 0). opts.probe(a, b, mm) 로 부위별 여유 거리를 받을 수 있음
 //  7) opts.obstacles: 셀 장애물(고정구·컨베이어 프레임·추가 테이블 등) 박스 배열
 //     [{id, c:[x,y,z], h:[hx,hy,hz], R?:3x3(열 = 박스 축), tool?:false}]
 //     로봇 링크는 항상, 툴은 tool !== false 일 때 검사 (툴 캡슐은 테이블과 동일하게 TCP 5mm 앞에서 잘림
@@ -38,6 +38,7 @@ import { meshObstacleDist } from './meshcol.js';
 
 export const TABLE_THICKNESS = 30;   // robotView.buildCell 과 동일
 export const TOOL_TIP_CLEAR = 5;     // 툴 캡슐을 TCP 보다 짧게 끝내는 여유 (mm)
+export const PROBE_NEAR = 50;        // opts.probe: 이 거리(mm)보다 가까우면 정확한 값, 멀면 하한값
 const SHRINK = 0.85;                 // 그려진 두께 대비 캡슐 반경 비율
 
 // robotView.setRobot 과 동일한 기준 링크 반경
@@ -431,7 +432,10 @@ export function checkCollision(model, jointsDeg, gripper, scene, objects, opts =
   const pairs = [];
   const seen = new Set();
   let minDist = Infinity;
+  // probe(a, b, 거리): 검사한 모든 쌍의 거리를 받음. 빠른 배제는 하한값만 주므로 PROBE_NEAR 안쪽은 정확한 거리를 계산
+  const probe = opts.probe || null, near = probe ? PROBE_NEAR : 1;
   const report = (a, b, d, type) => {
+    if (probe) probe(a, b, d);
     if (d < minDist) minDist = d;
     if (d < 0) {
       const key = a + '|' + b;
@@ -452,14 +456,14 @@ export function checkCollision(model, jointsDeg, gripper, scene, objects, opts =
       const t = env.table;
       // 빠른 배제: 선분 AABB 와 상판 AABB 간격
       const gap = aabbGap(c.a, c.b, t);
-      report(c.id, 'table', gap > rr + 1 ? gap - rr : segBoxDist(c.a, c.b, t) - rr, 'env');
+      report(c.id, 'table', gap > rr + near ? gap - rr : segBoxDist(c.a, c.b, t) - rr, 'env');
     }
     // 받침대 (Z축 빠른 배제로 상공 작업 시 36회 탐색 생략)
     if (env.pedestal && PEDESTAL_TEST.has(c.id)) {
       const p = env.pedestal;
       const zMin = c.a[2] < c.b[2] ? c.a[2] : c.b[2];
       const zGap = zMin - p.z1;
-      report(c.id, 'pedestal', zGap > rr + 1 ? zGap - rr : segCylDist(c.a, c.b, 0, 0, p.r, p.z0, p.z1) - rr, 'env');
+      report(c.id, 'pedestal', zGap > rr + near ? zGap - rr : segCylDist(c.a, c.b, 0, 0, p.r, p.z0, p.z1) - rr, 'env');
     }
     // 셀 장애물 (OBB / 메시). 외접구 → OBB 순으로 빠른 배제
     if (obstacles) {
@@ -467,9 +471,9 @@ export function checkCollision(model, jointsDeg, gripper, scene, objects, opts =
         if ((isTool || isHeld) && ob.tool === false) continue;
         const br = ob._br ?? (ob._br = Math.hypot(ob.h[0], ob.h[1], ob.h[2]));
         const dc = pointSegDist(ob.c, c.a, c.b) - br;
-        if (dc > rr + 1) { report(c.id, ob.id, dc - rr, 'env'); continue; }
+        if (dc > rr + near) { report(c.id, ob.id, dc - rr, 'env'); continue; }
         const db = segBoxDist(c.a, c.b, ob);
-        if (!ob.mesh || db > rr + 1) { report(c.id, ob.id, db - rr, 'env'); continue; }
+        if (!ob.mesh || db > rr + near) { report(c.id, ob.id, db - rr, 'env'); continue; }
         // 사용자 3D 모델: 삼각형 단위 정밀 거리 (반경 + 50mm 밖은 탐색 생략)
         report(c.id, ob.id, meshObstacleDist(c.a, c.b, ob, rr + 50) - rr, 'env');
       }
@@ -479,7 +483,7 @@ export function checkCollision(model, jointsDeg, gripper, scene, objects, opts =
       for (const o of env.objs) {
         if (ignore && ignore.includes(o.id)) continue;
         const dc = pointSegDist(o.c, c.a, c.b) - o.br;   // 외접구로 빠른 배제 (하한)
-        report(c.id, o.id, dc > rr + 1 ? dc - rr : segBoxDist(c.a, c.b, o) - rr, 'env');
+        report(c.id, o.id, dc > rr + near ? dc - rr : segBoxDist(c.a, c.b, o) - rr, 'env');
       }
     }
   }

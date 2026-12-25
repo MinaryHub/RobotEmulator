@@ -17,6 +17,8 @@ export class AbortErr extends Error { constructor() { super('aborted'); this.abo
 // 동작·대기 없이 도는 반복문(입력 폴링 등)이 Node 이벤트 루프를 독점하지 않도록 이 시간마다 양보한다.
 // 양보하는 동안 시뮬레이션 주기·통신·UI(STOP/HOLD 포함)가 처리된다.
 const YIELD_MS = 4;
+// 비실시간 실행(HIL·사전 검증)은 PC 속도와 무관하게 같은 결과가 나오도록 시간 대신 명령 수로 양보
+const YIELD_OPS = 2000;
 // 호출 깊이 상한 — 무한 재귀가 서버 메모리를 다 쓰기 전에 알람으로 멈춤
 export const MAX_CALL_DEPTH = 500;
 const yieldNow = () => new Promise((r) => setImmediate(r));
@@ -106,10 +108,11 @@ export class VM {
     // 시뮬레이션 시계(ctrl.simMs) 기준: HOLD 중 정지, 호스트 부하와 무관하게 로봇 시간 측정
     const st = { start: this.ctrl.simMs, hold0: 0, motion: 0, wait: 0, logic: 0, lines: new Map(), moves: 0 };
     this.ctrl.cycleStats.current = st;
-    let lastYield = performance.now();
+    const virtual = this.ctrl.realtime === false;
+    let lastYield = performance.now(), ops = 0;
     try {
       for (;;) {
-        if (performance.now() - lastYield >= YIELD_MS) { await yieldNow(); lastYield = performance.now(); }
+        if (virtual ? ++ops > YIELD_OPS : performance.now() - lastYield >= YIELD_MS) { await yieldNow(); lastYield = performance.now(); ops = 0; }
         if (this.aborted) throw new AbortErr();
         if (this.ctrl.held) await this.waitResume();
         const f = this.frame;
@@ -136,7 +139,13 @@ export class VM {
         const t0 = this.ctrl.simMs;
         this._cat = 'logic';
         let r = ins.run(this, f);
-        if (r && typeof r.then === 'function') { r = await r; lastYield = performance.now(); }
+        if (r && typeof r.then === 'function') {
+          // 기다리는 동안 시뮬레이션이 실제로 진행된 경우만 '양보한 것'으로 침.
+          // (이미 참인 조건을 반복해 기다리는 프로그램은 await 만으로는 이벤트 루프로 돌아가지 않음)
+          const s0 = this.ctrl.stepCount;
+          r = await r;
+          if (this.ctrl.stepCount !== s0) { lastYield = performance.now(); ops = 0; }
+        }
         const dt = Math.max(0, this.ctrl.simMs - t0);
         st[this._cat] += dt;
         if (this._cat === 'motion') st.moves++;

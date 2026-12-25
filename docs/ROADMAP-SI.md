@@ -103,6 +103,8 @@
 
 #### P1-4. 시험 시나리오 자동화와 헤드리스 실행 — M
 
+> **1.6.0 에서 구현**: JSON 시나리오의 `steps`(입력·대기·확인·고장 주입·시간 측정), `--scenario` / `--junit`. [매뉴얼 12.6절](MANUAL.md#126-시나리오-자동-시험). 남은 것: YAML, HTML 리포트, 실행 녹화 재생.
+
 - 시나리오 파일(JSON/YAML): `set DI`, `wait DO (timeout)`, `assert 상태`, `inject fault`, `measure Δt`.
 - `node server/index.js --headless --scenario test.yaml` 로 UI 없이 실행, 결과 JUnit XML/HTML 리포트 → CI 에서 PLC 로직 회귀 시험.
 - 신호 타임라인 CSV 내보내기, 실행 녹화(상태 로그) 재생.

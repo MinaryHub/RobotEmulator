@@ -1,0 +1,41 @@
+{
+  "name": "PLC 핸드셰이크 회귀 시험 (예제)",
+  "cases": [
+    {
+      "name": "시작 신호 → 작업 중 → 완료 → 완료 확인",
+      "robot": "yaskawa-gp7",
+      "mode": "PLAY",
+      "files": {
+        "HANDSHAKE.JBI": "/JOB\n//NAME HANDSHAKE\n//POS\n///NPOS 0,0,0,0,0,0\n//INST\n///DATE 2026/12/24 00:00\n///ATTR SC,RW\n///GROUP1 RB1\nNOP\nWAIT IN#(20)=ON\nDOUT OT#(20) ON\nTIMER T=1.50\nDOUT OT#(20) OFF\nDOUT OT#(21) ON\nWAIT IN#(21)=ON T=5.00\nDOUT OT#(21) OFF\nEND\n"
+      },
+      "steps": [
+        { "name": "시작 신호 전에는 작업하지 않음", "wait": 1.0 },
+        { "expect": { "status": "running", "do": { "20": false, "21": false } } },
+        { "name": "PLC 가 시작 신호를 켬", "set": { "di": { "20": true } } },
+        { "mark": "시작" },
+        { "waitFor": { "do": { "20": true } }, "timeout": 0.5 },
+        { "name": "완료 신호를 기다림", "waitFor": { "do": { "20": false, "21": true } }, "timeout": 5 },
+        { "name": "작업 시간", "measure": "시작", "min": 1.4, "max": 1.7 },
+        { "name": "PLC 가 완료를 확인", "set": { "di": { "21": true } } },
+        { "waitFor": { "status": "done" }, "timeout": 2 }
+      ],
+      "expect": { "alarms": 0, "do": { "20": false, "21": false } }
+    },
+    {
+      "name": "작업 중 비상정지 → 알람 → 복구",
+      "robot": "yaskawa-gp7",
+      "mode": "PLAY",
+      "steps": [
+        { "wait": 2.0 },
+        { "cmd": "estop" },
+        { "expect": { "alarmCode": "ESTOP", "held": true, "servo": false } },
+        { "cmd": "estopRelease" },
+        { "cmd": "resetAlarms" },
+        { "cmd": "servoOn" },
+        { "cmd": "resume" },
+        { "waitFor": { "status": "done" }, "timeout": 60 }
+      ],
+      "expect": { "alarms": 0 }
+    }
+  ]
+}

@@ -16,7 +16,7 @@
 //  - 가속도(a)는 무시하고 속도(v)·시간(t)·블렌드(r)만 반영한다. movep 는 movel 과 같게 처리한다.
 //  - set_tcp(pose) 는 프로그램 툴로 반영(ctrl.toolOverride), set_payload 류는 기록만 한다.
 import net from 'node:net';
-import { CompileError, RuntimeErr } from './common.js';
+import { CompileError, RuntimeErr, sandboxNetError } from './common.js';
 import { toVendorPose, fromVendorPose, frameFromXYZRPY } from '../../shared/poseformat.js';
 import { ikNearest, tcpToFlange, fkTcp } from '../../shared/kinematics.js';
 import { poseMul, poseInv, mul3, T3, add, sub, norm, quatFromR, RfromQuat, quatSlerp, RfromZYX, ZYXfromR, RfromRotvec, rotvecFromR, DEG, RAD } from '../../shared/math.js';
@@ -721,6 +721,7 @@ const toTimeout = (t) => (t === undefined || t === null ? 2 : num(t, 'timeout') 
 // ------------------------------------------------------------ 소켓 (이름으로 관리, 클라이언트만)
 const sockName = (n) => (n === undefined || n === null ? 'socket_0' : str(n));
 function sockOpen(vm, host, port, name) {
+  if (vm.ctrl.sandbox) throw sandboxNetError('socket_open');
   sockClose(vm, name);
   return new Promise((resolve) => {
     const st = { buf: '', closed: false, sock: null };

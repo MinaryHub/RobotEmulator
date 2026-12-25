@@ -8,6 +8,7 @@ const check = (c, msg) => { if (!c) { fails++; console.log('  FAIL', msg); } els
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const ctrl = new Controller();
+ctrl.setMode('PLAY');   // 자동 운전 조건 (TEACH 는 TCP 250 mm/s 로 감속되어 오래 걸림)
 
 async function run(timeoutS = 60) {
   ctrl.resetAlarms();
@@ -55,6 +56,7 @@ check(ctrl.files.has('pick_place.src') && ctrl.files.has('pick_place.dat'), 'def
 check(!ctrl.compileError, `기본 예제 컴파일 ${ctrl.compileError ? JSON.stringify(ctrl.compileError) : ''}`);
 await defaultTest('kuka-kr6-r900');
 await defaultTest('kuka-kr10-r1100');
+ctrl.setMode('TEACH');   // 아래 스니펫은 $MODE_OP == #T1 도 확인
 
 // ---------------------------------------------------------------- 제어 흐름 / 함수
 ctrl.setRobot('kuka-kr6-r900');

@@ -8,6 +8,7 @@ const check = (c, msg) => { if (!c) { fails++; console.log('  FAIL', msg); } els
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const ctrl = new Controller();
+ctrl.setMode('PLAY');   // 자동 운전 조건 (TEACH 는 TCP 250 mm/s 로 감속되어 오래 걸림)
 
 async function run(timeoutS = 60) {
   ctrl.resetAlarms();

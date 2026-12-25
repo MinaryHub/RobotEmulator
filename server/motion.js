@@ -38,11 +38,24 @@ function effectiveAccelTime(model, opts = {}) {
 }
 
 // 관절보간. speedFrac: 0~1 (최대 관절속도 대비)
+//  opts.tcpCap(mm/s) + opts.tool: 이동 중 어느 순간에도 TCP 속도가 이 값을 넘지 않게 감속 (TEACH 250 mm/s)
+//   관절 이동의 TCP 는 곡선을 그리고 구간마다 속도가 다르므로 평균이 아니라 경로에서 가장 빠른 지점을 기준으로 함
 export function planJoint(model, j0, j1, speedFrac, opts = {}) {
   if (!withinLimits(model, j1)) throw new MotionError('LIMIT', `관절 한계 초과: [${j1.map((v) => v.toFixed(2)).join(', ')}]`);
   const f = Math.max(0.001, Math.min(1, speedFrac));
   let Tc = 0;
   for (let i = 0; i < 6; i++) Tc = Math.max(Tc, Math.abs(j1[i] - j0[i]) / (model.maxSpeed[i] * f));
+  if (Number.isFinite(opts.tcpCap)) {
+    const span = Math.max(...j1.map((v, i) => Math.abs(v - j0[i])));
+    const N = Math.max(8, Math.ceil(span / 2));
+    let prev = fkTcp(model, j0, opts.tool ?? null, null).p, perS = 0;   // perS: s 가 0→1 갈 때 TCP 이동률의 최대값 (mm)
+    for (let k = 1; k <= N; k++) {
+      const p = fkTcp(model, j0.map((v, i) => v + (j1[i] - v) * (k / N)), opts.tool ?? null, null).p;
+      perS = Math.max(perS, norm(sub(p, prev)) * N);
+      prev = p;
+    }
+    Tc = Math.max(Tc, perS / opts.tcpCap);
+  }
   const prof = trapezoid(Tc, effectiveAccelTime(model, opts));
   return {
     kind: 'J', duration: prof.T, end: [...j1], prof,

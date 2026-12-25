@@ -8,6 +8,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function runCycle(robot, scale) {
   const c = new Controller();
   c.setRobot(robot);
+  c.setMode('PLAY');   // 자동 운전 조건 (TEACH 는 TCP 250 mm/s 로 감속되어 오래 걸림)
   c.setServo(true);
   c.setTimeScale(scale);
   const t0 = performance.now();

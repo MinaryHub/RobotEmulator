@@ -15,6 +15,8 @@ export function at(file, line, fn) {
 
 // 런타임 오류에 코드 부여
 export class RuntimeErr extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+// 사전 검증(sandbox 컨트롤러)에서 프로그램이 소켓을 열려고 할 때: 실제 장비에 접속하지 않고 그 줄에서 검증을 끝냄 (server/dryrun.js)
+export const sandboxNetError = (fn) => new RuntimeErr('SANDBOX_NET', `${fn}: 사전 검증에서는 소켓 통신을 실행하지 않습니다`);
 
 export const poseTarget = (vendor, arr, cfgFilter) => ({ pose: fromVendorPose(vendor, arr), cfgFilter });
 export const jointTarget = (arr) => ({ joints: arr.slice(0, 6).map(Number) });

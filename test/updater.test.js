@@ -87,7 +87,8 @@ await section('업데이트 적용 (fast-forward)', async () => {
   u.on('restart', (t) => (restarted = t));
   await u.apply();
   const v = JSON.parse(fs.readFileSync(path.join(work, 'package.json'), 'utf8')).version;
-  ok(restarted === 'v1.1.0' && v === '1.1.0' && fs.readFileSync(path.join(work, 'a.txt'), 'utf8') === 'two\n', `v1.1.0 적용 + 재시작 요청 (${v})`);
+  const text = fs.readFileSync(path.join(work, 'a.txt'), 'utf8').replace(/\r\n/g, '\n');   // Windows git 은 CRLF 로 받음 (core.autocrlf)
+  ok(restarted === 'v1.1.0' && v === '1.1.0' && text === 'two\n', `v1.1.0 적용 + 재시작 요청 (${v}, ${restarted}, ${JSON.stringify(text)})`);
   ok(!logs.some((l) => /npm install/.test(l)), '의존성 변화 없으면 npm install 생략');
 });
 
