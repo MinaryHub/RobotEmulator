@@ -48,9 +48,18 @@ import java.util.zip.ZipInputStream;
  * Node 는 프로세스당 한 번만 시작할 수 있어서, 액티비티가 다시 만들어져도 서버는 그대로 둔다.
  */
 public class MainActivity extends Activity {
+    // 시작하지 못한 이유 (화면에 표시). 아래 static 블록이 값을 넣으므로 그보다 먼저 선언하고 초기값을 따로 주지 않는다
+    private static volatile String startError;
+
     static {
-        System.loadLibrary("node");
-        System.loadLibrary("native-lib");
+        // 라이브러리를 읽지 못하는 기기에서도 앱이 그냥 꺼지지 않고 이유를 화면에 보여 준다
+        try {
+            System.loadLibrary("node");
+            System.loadLibrary("native-lib");
+        } catch (Throwable e) {
+            Log.e("RobotEmulator", "네이티브 라이브러리 로드 실패", e);
+            startError = e.toString();
+        }
     }
 
     public native int startNodeWithArguments(String[] arguments);
@@ -59,7 +68,6 @@ public class MainActivity extends Activity {
     private static final String URL_BASE = "http://127.0.0.1:3000/";
     private static final String[] KEEP = { "projects", "assets", "config.json" };
     private static volatile boolean nodeStarted = false;
-    private static volatile String startError = null;
 
     private WebView web;
     private TextView status;
@@ -70,19 +78,6 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        Window win = getWindow();
-        if (win != null) {
-            if (Build.VERSION.SDK_INT < 35) {
-                win.setStatusBarColor(Color.rgb(0x10, 0x13, 0x17));
-                win.setNavigationBarColor(Color.rgb(0x10, 0x13, 0x17));
-            }
-            if (Build.VERSION.SDK_INT >= 30) {
-                WindowInsetsController wc = win.getInsetsController();
-                if (wc != null) {
-                    wc.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-                }
-            }
-        }
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.rgb(0x10, 0x13, 0x17));
         // Android 15+ edge-to-edge 및 소프트 키보드(IME) 영역 회피
@@ -112,14 +107,30 @@ public class MainActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         root.addView(status, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+        styleSystemBars();   // 반드시 setContentView 뒤에
         root.requestApplyInsets();
         setupWebView();
 
-        if (!nodeStarted) {
+        if (!nodeStarted && startError == null) {
             nodeStarted = true;
             new Thread(this::startServer, "node").start();
         }
         waitForServer(0);
+    }
+
+    // 상태 표시줄·내비게이션 바를 어두운 화면에 맞춤.
+    // setContentView 전에 getInsetsController() 를 부르면 Android 11 이상에서 창(DecorView)이 아직 없어 NullPointerException 으로 앱이 꺼진다
+    @SuppressWarnings("deprecation")
+    private void styleSystemBars() {
+        Window win = getWindow();
+        if (Build.VERSION.SDK_INT < 35) {
+            win.setStatusBarColor(Color.rgb(0x10, 0x13, 0x17));
+            win.setNavigationBarColor(Color.rgb(0x10, 0x13, 0x17));
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController wc = win.getInsetsController();
+            if (wc != null) wc.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        }
     }
 
     private boolean ko() { return Locale.getDefault().getLanguage().equals("ko"); }
